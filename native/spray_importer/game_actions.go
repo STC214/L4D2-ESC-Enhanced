@@ -39,6 +39,7 @@ type gamePlan struct {
 	Game, Kind, StateHash string
 	Before, After         map[string]gameFile
 	Guards                map[string]string
+	AddonSource           gameFileState
 }
 
 func projectGamePaths() []string {
@@ -166,8 +167,8 @@ func (a *App) verifyActionGuards(guards map[string]string) error {
 	return nil
 }
 
-func (a *App) newGamePlan(kind string, after map[string]gameFile) (*gamePlan, error) {
-	plan := &gamePlan{Game: a.Game, Kind: kind, Before: map[string]gameFile{}, After: map[string]gameFile{}}
+func (a *App) newGamePlan(kind string, after map[string]gameFile, addonSource gameFileState) (*gamePlan, error) {
+	plan := &gamePlan{Game: a.Game, Kind: kind, Before: map[string]gameFile{}, After: map[string]gameFile{}, AddonSource: addonSource}
 	var total int64
 	for p, next := range after {
 		if !allowedGameActionPath(p, kind) {
@@ -176,6 +177,9 @@ func (a *App) newGamePlan(kind string, after map[string]gameFile) (*gamePlan, er
 		before, err := readGameFile(a.Game, p)
 		if err != nil {
 			return nil, err
+		}
+		if p == addonListPath && before.gameFileState != addonSource {
+			return nil, errors.New("生成部署计划时 addonlist.txt 已变化，请重试")
 		}
 		total += int64(len(before.Data) + len(next.Data))
 		if total > 512<<20 {
@@ -219,23 +223,36 @@ func (a *App) PlanProjectCleanup(skipProcessCheck bool) (*gamePlan, error) {
 		}
 		after[addonListPath] = actionFile(patched)
 	}
-	return a.newGamePlan("cleanup-all", after)
+	return a.newGamePlan("cleanup-all", after, addon.gameFileState)
 }
 
-func (a *App) OneClickDeploy(skipProcessCheck bool) (string, error) {
-	if err := a.checkPending(); err != nil {
+func (a *App) OneClickDeploy(payload string, skipProcessCheck bool) (string, error) {
+	plan, err := a.PlanOneClickDeploy(payload, skipProcessCheck)
+	if err != nil {
 		return "", err
+	}
+	return a.ApplyGamePlan(plan, skipProcessCheck)
+}
+
+// Prepare and verify the current-slot bundle before asking to replace game files.
+func (a *App) PlanOneClickDeploy(payload string, skipProcessCheck bool) (*gamePlan, error) {
+	if err := a.checkPending(); err != nil {
+		return nil, err
 	}
 	if !skipProcessCheck {
 		if err := gameStopped(); err != nil {
-			return "", err
+			return nil, err
 		}
 	}
 	if err := a.validateActionGame(true); err != nil {
-		return "", err
+		return nil, err
 	}
 	if digest(embeddedSelectorDLL) != selectorDLLHash {
-		return "", errors.New("内置选择器 DLL 哈希异常")
+		return nil, errors.New("内置选择器 DLL 哈希异常")
+	}
+	after, err := portableCPair(payload)
+	if err != nil {
+		return nil, err
 	}
 	if len(a.State.Slots) == 0 && !a.State.Defaults {
 		err := func() error {
@@ -246,7 +263,7 @@ func (a *App) OneClickDeploy(skipProcessCheck bool) (string, error) {
 			return err
 		}()
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 	}
 	if a.Progress != nil {
@@ -254,54 +271,54 @@ func (a *App) OneClickDeploy(skipProcessCheck bool) (string, error) {
 	}
 	folder, err := a.Build()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	var meta Build
 	if err = loadJSON(filepath.Join(folder, "manifest.json"), &meta); err != nil {
-		return "", err
+		return nil, err
 	}
-	if !exactFiles(meta.Files) || meta.BaseHash != digest(embeddedVPK) {
-		return "", errors.New("构建清单不匹配内置基线")
+	if !exactFiles(meta.Files) || meta.BaseHash != digest(embeddedVPK) || len(meta.StateHash) != 64 {
+		return nil, errors.New("构建清单不匹配内置基线")
 	}
-	after := map[string]gameFile{}
 	for _, p := range expectedPaths() {
 		f, err := readGameFile(folder, p)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		if !f.Exists || f.Hash != meta.Files[p] {
-			return "", errors.New("构建文件哈希异常")
+			return nil, errors.New("构建文件哈希异常")
 		}
 		after[p] = f
 	}
 	packed, err := readVPK(after["left4dead2/addons/"+vpkName].Data)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	for _, p := range expectedPaths()[1:] {
 		if !bytes.Equal(packed[strings.TrimPrefix(p, "update/")], after[p].Data) {
-			return "", errors.New("构建包与游戏散装素材不一致")
+			return nil, errors.New("构建包与游戏散装素材不一致")
 		}
 	}
 	after[selectorDLLPath] = actionFile(embeddedSelectorDLL)
 	addon, err := readGameFile(a.Game, addonListPath)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
+	addonSource := addon.gameFileState
 	if !addon.Exists {
 		addon = actionFile([]byte("\"AddonList\"\n{\n}\n"))
 	}
-	patched, err := patchProjectAddons(addon.Data, false)
+	patched, err := patchProjectAddons(addon.Data, false, true)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	after[addonListPath] = actionFile(patched)
-	plan, err := a.newGamePlan("install-spray", after)
+	plan, err := a.newGamePlan("install-bundle", after, addonSource)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	plan.StateHash = meta.StateHash
-	return a.ApplyGamePlan(plan, skipProcessCheck)
+	return plan, nil
 }
 
 func (a *App) saveGameAction(ref gameActionRef) error {
@@ -401,16 +418,10 @@ func (a *App) ApplyGamePlan(plan *gamePlan, skipProcessCheck bool) (string, erro
 	if plan.Kind != "install-spray" && plan.Kind != "install-bundle" && plan.Kind != "cleanup-all" {
 		return "", errors.New("操作类型异常")
 	}
-	if plan.Kind == "install-spray" {
-		h, err := fileHash(filepath.Join(a.Home, "slots.json"))
-		if err != nil || h != plan.StateHash {
-			return "", errors.New("槽位已变化，请重新一键部署")
-		}
-	}
 	if len(plan.Before) != len(plan.After) {
 		return "", errors.New("操作计划前后清单不匹配")
 	}
-	if err := a.verifyActionGuards(plan.Guards); err != nil {
+	if err := a.verifyPlanInputs(plan); err != nil {
 		return "", err
 	}
 	paths := make([]string, 0, len(plan.After))
@@ -438,6 +449,11 @@ func (a *App) ApplyGamePlan(plan *gamePlan, skipProcessCheck bool) (string, erro
 		return "", nil
 	}
 	sort.Strings(paths)
+	// Publish the enabled add-on entries only after the matching files.
+	if index := sort.SearchStrings(paths, addonListPath); index < len(paths) && paths[index] == addonListPath {
+		copy(paths[index:], paths[index+1:])
+		paths[len(paths)-1] = addonListPath
+	}
 	rel := "managed-transactions/" + identifier()
 	folder, err := safePath(a.Home, rel)
 	if err != nil {
@@ -467,19 +483,19 @@ func (a *App) ApplyGamePlan(plan *gamePlan, skipProcessCheck bool) (string, erro
 			return folder, err
 		}
 	}
-	if err = a.verifyActionGuards(plan.Guards); err != nil {
+	if err = a.verifyPlanInputs(plan); err != nil {
 		return folder, err
 	}
 	for i, p := range paths {
+		if a.Progress != nil {
+			a.Progress(15+i*80/len(paths), fmt.Sprintf("处理项目文件 %d/%d", i+1, len(paths)))
+		}
 		current, err := readGameFile(a.Game, p)
 		if err != nil {
 			return folder, err
 		}
 		if current.gameFileState != plan.Before[p].gameFileState {
 			return folder, fmt.Errorf("目标在备份后变化：%s；请保留恢复记录", p)
-		}
-		if a.Progress != nil {
-			a.Progress(15+i*80/len(paths), fmt.Sprintf("处理项目文件 %d/%d", i+1, len(paths)))
 		}
 		if err = a.applyGameFile(p, plan.After[p]); err != nil {
 			return folder, err
@@ -496,6 +512,23 @@ func (a *App) ApplyGamePlan(plan *gamePlan, skipProcessCheck bool) (string, erro
 		a.Progress(100, "项目操作完成，恢复记录已保存")
 	}
 	return folder, nil
+}
+
+func (a *App) verifyPlanInputs(plan *gamePlan) error {
+	if plan.Kind == "install-spray" || (plan.Kind == "install-bundle" && plan.StateHash != "") {
+		hash, err := fileHash(filepath.Join(a.Home, "slots.json"))
+		if err != nil || hash != plan.StateHash {
+			return errors.New("槽位已变化，请重新一键部署")
+		}
+	}
+	addon, err := readGameFile(a.Game, addonListPath)
+	if err != nil {
+		return err
+	}
+	if addon.gameFileState != plan.AddonSource {
+		return errors.New("addonlist.txt 在确认前后变化，请重新生成部署计划")
+	}
+	return a.verifyActionGuards(plan.Guards)
 }
 
 func (a *App) applyGameFile(relative string, next gameFile) error {

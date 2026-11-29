@@ -14,6 +14,10 @@ import (
 	"unsafe"
 )
 
+const sprayOnlyButtonText = "仅更新喷漆…"
+const fullDeployButtonText = "一键部署 ESC＋喷漆…"
+const deployNoChanges = "当前 ESC 和喷漆已是目标版本，无需重复写入。"
+
 var user = syscall.NewLazyDLL("user32.dll")
 var kernel = syscall.NewLazyDLL("kernel32.dll")
 var gdi = syscall.NewLazyDLL("gdi32.dll")
@@ -105,6 +109,7 @@ var smoke bool
 var smokeReport string
 var smokeError string
 var smokeWorkerDone bool
+var smokeDeployStarted, smokeDeployRouted bool
 var busy bool
 var savedFocus uintptr
 var importProgress, minimumEdit uintptr
@@ -135,6 +140,7 @@ type jobResult struct {
 	ID      int
 	Message string
 	Err     error
+	Plan    *gamePlan
 }
 
 var completed = make(chan jobResult, 1)
@@ -147,6 +153,12 @@ type cleanupRequest struct {
 var cleanupPrepared = make(chan cleanupRequest, 1)
 
 func beginJob(id int, work func() (string, error)) {
+	beginJobResult(id, func(result *jobResult) {
+		result.Message, result.Err = work()
+	})
+}
+
+func beginJobResult(id int, work func(*jobResult)) {
 	if id == 101 || id == 106 || id == 107 {
 		n, err := strconv.Atoi(strings.TrimSpace(windowText(minimumEdit)))
 		if err != nil {
@@ -173,7 +185,7 @@ func beginJob(id int, work func() (string, error)) {
 			completed <- result
 			call("PostMessageW", window, 0x8001, 0, 0)
 		}()
-		result.Message, result.Err = work()
+		work(&result)
 	}()
 }
 
@@ -393,16 +405,16 @@ func operation(id int) {
 			return
 		}
 		if id == 109 {
-			if !confirm("一键部署目标：" + app.Game + "\n请先退出游戏并确保已有配套 L4N。\n将自动构建当前槽位，安装／更新喷漆 VPK、80 个贴图材质、CSPSelector.dll 及选择器启用记录；无导入时安装默认槽位。C 和其他 MOD 不变。\n先备份，完成后可用‘回退最近操作’恢复。继续？") {
+			exe, err := os.Executable()
+			if err != nil {
+				failure(err)
 				return
 			}
-			setStatus("正在自动构建并部署喷漆选择器……")
-			beginJob(id, func() (string, error) {
-				tx, err := app.OneClickDeploy(false)
-				if tx == "" && err == nil {
-					return "当前喷漆已是目标版本，无需重复写入。", nil
-				}
-				return "一键部署完成；重启游戏，在进入战役前选择喷漆。恢复记录：" + filepath.Base(tx), err
+			payload := filepath.Join(filepath.Dir(exe), "game")
+			setStatus("正在校验 C 配套文件并构建喷漆，尚未写入游戏……")
+			beginJobResult(id, func(result *jobResult) {
+				result.Plan, result.Err = app.PlanOneClickDeploy(payload, false)
+				result.Message = "部署预检完成"
 			})
 		} else {
 			setStatus("正在检查游戏内 C 与喷漆组件，尚未删除文件……")
@@ -512,7 +524,7 @@ func operation(id int) {
 		})
 		return
 	}
-	if id == 103 && !confirm("请先退出游戏。将同步更新选择器 VPK 和 80 个编号素材，并备份全部 81 个原文件。\n\n继续部署？") {
+	if id == 103 && !confirm("仅更新喷漆（需已有选择器）。\n请先退出游戏并构建部署包。本操作更新喷漆 VPK 和 80 个素材，不动 ESC 菜单、C 配套 DLL 或选择器 DLL。现有文件会先备份。\n\n继续？") {
 		return
 	}
 	if id == 104 && !confirm("请先退出游戏。回退最近一次部署或项目清理？\n新安装的项目文件会移除，原有文件从备份恢复；外部改动会阻止回退。工具本地槽位不清空。") {
@@ -645,6 +657,13 @@ func wndProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 			if result.Err != nil {
 				failure(result.Err)
 			} else {
+				if result.ID == 109 {
+					finishDeployPreparation(result.Plan)
+					if smoke {
+						smokeDeployRouted = windowText(statusLabel) == deployNoChanges
+					}
+					return 0
+				}
 				if result.ID == 113 {
 					select {
 					case request := <-cleanupPrepared:
@@ -665,7 +684,7 @@ func wndProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 					default:
 					}
 				}
-				if result.ID == 101 || result.ID == 106 || result.ID == 107 || result.ID == 108 || result.ID == 109 {
+				if result.ID == 101 || result.ID == 106 || result.ID == 107 || result.ID == 108 || result.ID == 115 {
 					if result.ID == 106 || result.ID == 107 || result.ID == 108 {
 						selected = 1
 					}
@@ -750,6 +769,21 @@ func wndProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 				}
 				return 0
 			}
+			if !smokeDeployStarted {
+				smokeDeployStarted = true
+				beginJobResult(109, func(result *jobResult) {
+					result.Plan = &gamePlan{Game: app.Game, After: map[string]gameFile{}}
+				})
+				return 0
+			}
+			if busy {
+				return 0
+			}
+			if !smokeDeployRouted {
+				smokeError = "deploy plan completion route"
+				call("DestroyWindow", hwnd)
+				return 0
+			}
 			if !smokeAnimationStarted {
 				raw := make([]byte, 88)
 				copy(raw, "VTF\x00")
@@ -805,6 +839,26 @@ func wndProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 	return call("DefWindowProcW", hwnd, uintptr(msg), w, l)
 }
 
+func finishDeployPreparation(plan *gamePlan) {
+	if plan == nil {
+		failure(fmt.Errorf("缺少部署计划，游戏文件保持原样"))
+		return
+	}
+	if len(plan.After) == 0 {
+		setStatus(deployNoChanges)
+		return
+	}
+	question := fmt.Sprintf("一键部署目标：%s\n将更新 %d 个文件或条目：包括【00】C VPK、配套 DLL、选择器和当前槽位喷漆。不会替换 L4N 或其他 MOD；更改可一起回退。\n\n确认部署？", plan.Game, len(plan.After))
+	if !confirm(question) {
+		setStatus("已取消；游戏文件保持原样。")
+		return
+	}
+	beginJob(115, func() (string, error) {
+		tx, err := app.ApplyGamePlan(plan, false)
+		return "一键部署完成；重启游戏，在进入战役前选择喷漆。恢复记录：" + filepath.Base(tx), err
+	})
+}
+
 func runSmoke() {
 	var client rect
 	call("GetClientRect", window, uintptr(unsafe.Pointer(&client)))
@@ -830,6 +884,11 @@ func runSmoke() {
 		good = false
 	}
 	styled := studioPaints > 0 && paintedList && len(paintedActions) == len(buttons) && paintedListFocus
+	caption := windowText(window)
+	titleOK := caption == studioWindowTitle(portableReleaseVersion)
+	sprayOnlyCaption, fullDeployCaption := windowText(buttons[4]), windowText(buttons[8])
+	deployLabelsOK := call("GetDlgItem", window, 103) == buttons[4] &&
+		sprayOnlyCaption == sprayOnlyButtonText && fullDeployCaption == fullDeployButtonText
 	if !styled {
 		good = false
 	}
@@ -838,7 +897,15 @@ func runSmoke() {
 		status = "FAIL"
 		smokeError = "native control bounds/count/preview"
 	}
-	if e := saveJSON(smokeReport, map[string]any{"status": status, "runtime": "native Win32 window/message loop/GDI preview", "slots": 40, "action_buttons": len(buttons), "reset_button_present": resetPresent, "progress_control_observed": progressObserved, "game_path_saved_and_restored": gamePathRestored, "minimum_frames": app.Settings.MinimumAnimationFrames, "controls_fit": good, "client_width": client.Right, "client_height": client.Bottom, "python_used": false, "async_worker_completed": smokeWorkerDone, "embedded_icons_loaded": iconsOK, "studio_theme_painted": styled, "animation_timer_completed": smokeAnimationTick, "preview_only_paints": previewFramePaints}); e != nil {
+	if !titleOK {
+		status = "FAIL"
+		smokeError = "native window title"
+	}
+	if !deployLabelsOK {
+		status = "FAIL"
+		smokeError = "native deploy button captions"
+	}
+	if e := saveJSON(smokeReport, map[string]any{"status": status, "runtime": "native Win32 window/message loop/GDI preview", "slots": 40, "action_buttons": len(buttons), "reset_button_present": resetPresent, "progress_control_observed": progressObserved, "game_path_saved_and_restored": gamePathRestored, "minimum_frames": app.Settings.MinimumAnimationFrames, "controls_fit": good, "client_width": client.Right, "client_height": client.Bottom, "python_used": false, "async_worker_completed": smokeWorkerDone, "embedded_icons_loaded": iconsOK, "studio_theme_painted": styled, "animation_timer_completed": smokeAnimationTick, "preview_only_paints": previewFramePaints, "window_title": caption, "window_title_verified": titleOK, "portable_release_version": portableReleaseVersion, "studio_version": sprayStudioVersion, "spray_only_button": sprayOnlyCaption, "full_deploy_button": fullDeployCaption, "deploy_plan_completion_routed": smokeDeployRouted}); e != nil {
 		smokeError = e.Error()
 	}
 }
@@ -885,7 +952,7 @@ func runWindow() error {
 		x = int(work.Left) + (int(work.Right-work.Left)-width)/2
 		y = int(work.Top) + (int(work.Bottom-work.Top)-height)/2
 	}
-	window, _, _ = user.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(class.Name)), uintptr(unsafe.Pointer(utf("CSP Spray Studio 1.12.1 · Go + Win32"))), 0x02cf0000, ptrInt(x), ptrInt(y), ptrInt(width), ptrInt(height), 0, 0, instance, 0)
+	window, _, _ = user.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(class.Name)), uintptr(unsafe.Pointer(utf(studioWindowTitle(portableReleaseVersion)))), 0x02cf0000, ptrInt(x), ptrInt(y), ptrInt(width), ptrInt(height), 0, 0, instance, 0)
 	if window == 0 {
 		return fmt.Errorf("Win32 窗口创建失败")
 	}
@@ -913,7 +980,7 @@ func runWindow() error {
 	for i, item := range []struct {
 		ID    int
 		Title string
-	}{{107, "导入 VPK（最多2个）…"}, {106, "整目录导入并排序…"}, {101, "单张导入到当前槽位…"}, {102, "构建部署包"}, {103, "部署到游戏（已有选择器）"}, {104, "回退最近操作"}, {105, "打开数据目录"}, {108, "恢复全部默认槽位…"}, {109, "一键部署到游戏…"}, {113, "清理游戏内本项目产物…"}} {
+	}{{107, "导入 VPK（最多2个）…"}, {106, "整目录导入并排序…"}, {101, "单张导入到当前槽位…"}, {102, "构建部署包"}, {103, sprayOnlyButtonText}, {104, "回退最近操作"}, {105, "打开数据目录"}, {108, "恢复全部默认槽位…"}, {109, fullDeployButtonText}, {113, "清理游戏内本项目产物…"}} {
 		buttons[i] = widget("BUTTON", item.Title, 0x0001000b, item.ID)
 	}
 	send(labels[0], 0x30, titleFont, 1)

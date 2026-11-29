@@ -24,7 +24,20 @@ func portablePayload(t *testing.T) string {
 		must(t, atomicWrite(filepath.Join(root, filepath.FromSlash(p)), data))
 	}
 	must(t, atomicWrite(filepath.Join(root, filepath.FromSlash(selectorDLLPath)), embeddedSelectorDLL))
-	paths := []string{"left4dead2/addons/" + cProjectVPK, "bin/neko/plugins/CSessionDefaults.dll"}
+	copyTestCPair(t, root)
+	return root
+}
+
+func testCPayload(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	copyTestCPair(t, root)
+	return root
+}
+
+func copyTestCPair(t *testing.T, root string) {
+	t.Helper()
+	paths := []string{cVPKPath, cDLLPath}
 	if payload := os.Getenv("CSP_PORTABLE_TEST_PAYLOAD"); payload != "" {
 		for _, p := range paths {
 			data, err := os.ReadFile(filepath.Join(payload, filepath.FromSlash(p)))
@@ -32,8 +45,8 @@ func portablePayload(t *testing.T) string {
 			must(t, atomicWrite(filepath.Join(root, filepath.FromSlash(p)), data))
 		}
 	} else {
-		// Without linker overrides, use the matching immutable v1.15.2 release.
-		release, err := zip.OpenReader("../../dist/release_v1.15.2/L4D2_Tools_Portable_v1.15.2.zip")
+		// Unversioned tests use the immutable release matching the C pins.
+		release, err := zip.OpenReader("../../dist/release_v1.15.5/L4D2_Tools_Portable_v1.15.5.zip")
 		must(t, err)
 		defer release.Close()
 		for _, p := range paths {
@@ -45,7 +58,6 @@ func portablePayload(t *testing.T) string {
 			must(t, atomicWrite(filepath.Join(root, filepath.FromSlash(p)), data))
 		}
 	}
-	return root
 }
 
 func TestPortableInstallAndExactRollback(t *testing.T) {

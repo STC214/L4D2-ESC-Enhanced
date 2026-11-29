@@ -99,7 +99,7 @@ func TestOneClickFirstInstallAndExactRollback(t *testing.T) {
 		}
 		last = percent
 	}
-	tx, err := a.OneClickDeploy(true)
+	tx, err := a.OneClickDeploy(testCPayload(t), true)
 	must(t, err)
 	if last != 100 {
 		t.Fatal("one-click progress did not finish")
@@ -118,10 +118,17 @@ func TestOneClickFirstInstallAndExactRollback(t *testing.T) {
 	if digest(dll) != selectorDLLHash {
 		t.Fatal("DLL differs from embedded bridge")
 	}
+	for p, pin := range map[string]string{cVPKPath: portableCVPKHash, cDLLPath: portableCDLLHash} {
+		f, err := readGameFile(a.Game, p)
+		must(t, err)
+		if !f.Exists || f.Hash != pin {
+			t.Fatal("C component not installed", p)
+		}
+	}
 	addon, err := os.ReadFile(filepath.Join(a.Game, addonListPath))
 	must(t, err)
-	if !bytes.Contains(addon, []byte(vpkName)) {
-		t.Fatal("selector addon not enabled")
+	if !bytes.Contains(addon, []byte(vpkName)) || !bytes.Contains(addon, []byte(cProjectVPK)) {
+		t.Fatal("C or selector addon not enabled")
 	}
 	if !a.State.Defaults || len(a.State.Slots) != 0 {
 		t.Fatal("fresh install not default selector")
@@ -136,12 +143,133 @@ func TestOneClickFirstInstallAndExactRollback(t *testing.T) {
 	}
 }
 
+func TestOneClickUsesCurrentSpraysAndRollsBackCPair(t *testing.T) {
+	a, source := fixture(t)
+	seedGame(t, a)
+	must(t, atomicWrite(filepath.Join(a.Game, "left4dead2.exe"), []byte("fixture")))
+	must(t, atomicWrite(filepath.Join(a.Game, "bin/neko/source_nekomimi.exe"), []byte("fixture loader")))
+	must(t, atomicWrite(filepath.Join(a.Game, filepath.FromSlash(cVPKPath)), []byte("older C")))
+	must(t, atomicWrite(filepath.Join(a.Game, filepath.FromSlash(cDLLPath)), []byte("older helper")))
+	must(t, a.Import(source, 7))
+	before := actionTree(t, a.Game)
+	slotsPath := filepath.Join(a.Home, "slots.json")
+	slots, err := os.ReadFile(slotsPath)
+	must(t, err)
+	payload := testCPayload(t)
+	tx, err := a.OneClickDeploy(payload, true)
+	must(t, err)
+	installed, err := readGameFile(a.Game, "left4dead2/addons/"+vpkName)
+	must(t, err)
+	packed, err := readVPK(installed.Data)
+	must(t, err)
+	stock, err := readVPK(embeddedVPK)
+	must(t, err)
+	key := slotPath(7, "vtf")
+	if bytes.Equal(packed[key], stock[key]) {
+		t.Fatal("current user slot replaced by numbered baseline")
+	}
+	loose, err := readGameFile(a.Game, "update/"+key)
+	must(t, err)
+	if !bytes.Equal(packed[key], loose.Data) {
+		t.Fatal("custom spray does not match loose copy")
+	}
+	var journal gameJournal
+	must(t, loadJSON(filepath.Join(tx, "transaction.json"), &journal))
+	if journal.Kind != "install-bundle" || journal.Files[cVPKPath].After.Hash != portableCVPKHash ||
+		journal.Files[cDLLPath].After.Hash != portableCDLLHash || !journal.Files["update/"+key].After.Exists {
+		t.Fatal("C pair and custom spray are not in the same transaction")
+	}
+	again, err := a.OneClickDeploy(payload, true)
+	must(t, err)
+	if again != "" {
+		t.Fatal("identical integrated install was not a no-op")
+	}
+	current, err := os.ReadFile(slotsPath)
+	must(t, err)
+	if !bytes.Equal(current, slots) {
+		t.Fatal("integrated install changed the user's slot catalog")
+	}
+	must(t, a.Rollback(true))
+	if !reflect.DeepEqual(before, actionTree(t, a.Game)) {
+		t.Fatal("C and personalized spray rollback was not byte-exact")
+	}
+}
+
+func TestOneClickRejectsMissingOrMixedCPairBeforeMutation(t *testing.T) {
+	a := actionFixture(t)
+	before := actionTree(t, a.Game)
+	slotsBefore, err := readGameFile(a.Home, "slots.json")
+	must(t, err)
+	payload := testCPayload(t)
+	must(t, atomicWrite(filepath.Join(payload, filepath.FromSlash(cDLLPath)), []byte("wrong version")))
+	for _, path := range []string{t.TempDir(), payload} {
+		if tx, err := a.OneClickDeploy(path, true); err == nil || tx != "" {
+			t.Fatal("invalid C pair was ignored", path)
+		}
+	}
+	slotsAfter, err := readGameFile(a.Home, "slots.json")
+	must(t, err)
+	if !reflect.DeepEqual(before, actionTree(t, a.Game)) || slotsBefore.gameFileState != slotsAfter.gameFileState {
+		t.Fatal("C pair preflight failure changed game or slot catalog")
+	}
+}
+
+func TestIntegratedPlanRejectsStaleAddonSnapshot(t *testing.T) {
+	a := actionFixture(t)
+	addon, err := readGameFile(a.Game, addonListPath)
+	must(t, err)
+	patched, err := patchProjectAddons(addon.Data, false, true)
+	must(t, err)
+	newAddon := []byte("\"AddonList\"\n{\n\"external-edit.vpk\" \"1\"\n}\n")
+	must(t, atomicWrite(filepath.Join(a.Game, addonListPath), newAddon))
+	if _, err := a.newGamePlan("install-bundle", map[string]gameFile{addonListPath: actionFile(patched)}, addon.gameFileState); err == nil {
+		t.Fatal("plan accepted an addonlist patch derived from stale bytes")
+	}
+	plan, err := a.PlanOneClickDeploy(testCPayload(t), true)
+	must(t, err)
+	catalog, err := os.ReadFile(filepath.Join(a.Home, "slots.json"))
+	must(t, err)
+	// Even a semantically equivalent external edit invalidates the prepared plan.
+	must(t, atomicWrite(filepath.Join(a.Home, "slots.json"), append(catalog, '\n')))
+	before := actionTree(t, a.Game)
+	if _, err := a.ApplyGamePlan(plan, true); err == nil || !reflect.DeepEqual(before, actionTree(t, a.Game)) {
+		t.Fatal("plan accepted a changed catalog after preparing")
+	}
+}
+
+func TestIntegratedApplyPreservesEditImmediatelyBeforeWrite(t *testing.T) {
+	a := actionFixture(t)
+	plan, err := a.PlanOneClickDeploy(testCPayload(t), true)
+	must(t, err)
+	before := actionTree(t, a.Game)
+	external := []byte("external edit during progress callback")
+	injected := false
+	a.Progress = func(_ int, stage string) {
+		if injected || !strings.HasPrefix(stage, "处理项目文件") {
+			return
+		}
+		injected = true
+		must(t, atomicWrite(filepath.Join(a.Game, selectorDLLPath), external))
+	}
+	// The selector DLL is first in the sorted file plan (addonlist is last).
+	mustPath := filepath.Join(a.Game, selectorDLLPath)
+	if tx, err := a.ApplyGamePlan(plan, true); err == nil || tx == "" || !injected {
+		t.Fatal("late edit not rejected", err)
+	}
+	got, err := os.ReadFile(mustPath)
+	must(t, err)
+	before[selectorDLLPath] = digest(external)
+	if !bytes.Equal(got, external) || !reflect.DeepEqual(before, actionTree(t, a.Game)) {
+		t.Fatal("late edit or unrelated file was overwritten")
+	}
+}
+
 func TestProjectCleanupAllComponentsAndRollback(t *testing.T) {
 	a := actionFixture(t)
 	for p, data := range map[string]string{"left4dead2/addons/" + cProjectVPK: "C fixture", "bin/neko/plugins/CSessionDefaults.dll": "C helper fixture", "left4dead2/addons/" + diagnosticVPK: "diagnostic fixture"} {
 		must(t, atomicWrite(filepath.Join(a.Game, filepath.FromSlash(p)), []byte(data)))
 	}
-	_, err := a.OneClickDeploy(true)
+	_, err := a.OneClickDeploy(testCPayload(t), true)
 	must(t, err)
 	before := actionTree(t, a.Game)
 	catalog := a.State
@@ -193,7 +321,7 @@ func TestProjectCleanupAllComponentsAndRollback(t *testing.T) {
 
 func TestProjectCleanupConfirmationRaceAndUnknownPath(t *testing.T) {
 	a := actionFixture(t)
-	_, err := a.OneClickDeploy(true)
+	_, err := a.OneClickDeploy(testCPayload(t), true)
 	must(t, err)
 	plan, err := a.PlanProjectCleanup(true)
 	must(t, err)
@@ -216,20 +344,21 @@ func TestProjectCleanupConfirmationRaceAndUnknownPath(t *testing.T) {
 
 func TestGameActionPendingAndDamagedBackupProtection(t *testing.T) {
 	a := actionFixture(t)
-	tx, err := a.OneClickDeploy(true)
+	payload := testCPayload(t)
+	tx, err := a.OneClickDeploy(payload, true)
 	must(t, err)
 	var journal gameJournal
 	must(t, loadJSON(filepath.Join(tx, "transaction.json"), &journal))
 	journal.Status = "PREPARED"
 	must(t, saveJSON(filepath.Join(tx, "transaction.json"), journal))
-	if _, err = a.OneClickDeploy(true); err == nil {
+	if _, err = a.OneClickDeploy(payload, true); err == nil {
 		t.Fatal("pending install overwritten")
 	}
 	if _, err = a.PlanProjectCleanup(true); err == nil {
 		t.Fatal("pending cleanup permitted")
 	}
 	must(t, a.Rollback(true))
-	_, err = a.OneClickDeploy(true)
+	_, err = a.OneClickDeploy(payload, true)
 	must(t, err)
 	plan, err := a.PlanProjectCleanup(true)
 	must(t, err)
@@ -249,7 +378,7 @@ func TestOneClickPrerequisitesAndForeignFilesPreserved(t *testing.T) {
 	a := actionFixture(t)
 	must(t, os.Remove(filepath.Join(a.Game, "bin/neko/source_nekomimi.exe")))
 	before := actionTree(t, a.Game)
-	if _, err := a.OneClickDeploy(true); err == nil {
+	if _, err := a.OneClickDeploy(testCPayload(t), true); err == nil {
 		t.Fatal("missing L4N accepted")
 	}
 	if !reflect.DeepEqual(before, actionTree(t, a.Game)) {
@@ -271,7 +400,7 @@ func TestManagedAndLegacyRollbackOrdering(t *testing.T) {
 	seedGame(t, a)
 	must(t, atomicWrite(filepath.Join(a.Game, "left4dead2.exe"), []byte("fixture")))
 	must(t, atomicWrite(filepath.Join(a.Game, "bin/neko/source_nekomimi.exe"), []byte("fixture")))
-	_, err := a.OneClickDeploy(true)
+	_, err := a.OneClickDeploy(testCPayload(t), true)
 	must(t, err)
 	before := actionTree(t, a.Game)
 	must(t, a.Import(source, 7))
@@ -331,7 +460,7 @@ func TestLegacyActionReferenceSurvivesCompatibilityPointerFailure(t *testing.T) 
 func TestGameActionRollbackConcurrentEditPreserved(t *testing.T) {
 	a := actionFixture(t)
 	before := actionTree(t, a.Game)
-	tx, err := a.OneClickDeploy(true)
+	tx, err := a.OneClickDeploy(testCPayload(t), true)
 	must(t, err)
 	// The game uses the loose update/ copy, not the VPK member path.
 	target := filepath.Join(a.Game, "update", filepath.FromSlash(slotPath(40, "vtf")))

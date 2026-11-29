@@ -17,6 +17,31 @@ var portableCDLLHash = "bc80522ca4b24a740073244905c97afdebeb04b877be3ce7bc24e741
 
 const portableBaseHash = "27cd1dbfdba0e9fbdb02c0340a3fc6fe89298315a1a6edc0020248868f37ec70"
 
+const cVPKPath = "left4dead2/addons/" + cProjectVPK
+const cDLLPath = "bin/neko/plugins/CSessionDefaults.dll"
+
+func portableCPair(payload string) (map[string]gameFile, error) {
+	if !filepath.IsAbs(payload) {
+		return nil, errors.New("请先完整解压便携包，保留 EXE 同级的 game 目录")
+	}
+	pair := make(map[string]gameFile, 2)
+	for _, p := range []string{cVPKPath, cDLLPath} {
+		pin := portableCVPKHash
+		if p == cDLLPath {
+			pin = portableCDLLHash
+		}
+		f, err := readGameFile(payload, p)
+		if err != nil {
+			return nil, err
+		}
+		if !f.Exists || f.Hash != pin {
+			return nil, fmt.Errorf("便携包 C 文件缺失、损坏或版本不匹配：%s\n请完整解压同一版本的便携包", p)
+		}
+		pair[p] = f
+	}
+	return pair, nil
+}
+
 // The portable payload is the published numbered baseline, never the current
 // game's VPK or the user's catalog. Validate every installed byte before writes.
 func (a *App) PlanPortableInstall(payload string, skipProcessCheck bool) (*gamePlan, error) {
@@ -38,7 +63,10 @@ func (a *App) PlanPortableInstall(payload string, skipProcessCheck bool) (*gameP
 	if err != nil {
 		return nil, err
 	}
-	after := map[string]gameFile{}
+	after, err := portableCPair(payload)
+	if err != nil {
+		return nil, err
+	}
 	for _, p := range expectedPaths() {
 		data := embeddedVPK
 		if strings.HasPrefix(p, "update/") {
@@ -53,24 +81,19 @@ func (a *App) PlanPortableInstall(payload string, skipProcessCheck bool) (*gameP
 		}
 		after[p] = f
 	}
-	for p, pin := range map[string]string{
-		selectorDLLPath:                         selectorDLLHash,
-		"left4dead2/addons/" + cProjectVPK:      portableCVPKHash,
-		"bin/neko/plugins/CSessionDefaults.dll": portableCDLLHash,
-	} {
-		f, err := readGameFile(payload, p)
-		if err != nil {
-			return nil, err
-		}
-		if !f.Exists || f.Hash != pin {
-			return nil, fmt.Errorf("便携包 C／选择器组件哈希异常：%s", p)
-		}
-		after[p] = f
+	selector, err := readGameFile(payload, selectorDLLPath)
+	if err != nil {
+		return nil, err
 	}
+	if !selector.Exists || selector.Hash != selectorDLLHash {
+		return nil, errors.New("便携包选择器 DLL 缺失或哈希异常")
+	}
+	after[selectorDLLPath] = selector
 	addon, err := readGameFile(a.Game, addonListPath)
 	if err != nil {
 		return nil, err
 	}
+	addonSource := addon.gameFileState
 	if !addon.Exists {
 		addon = actionFile([]byte("\"AddonList\"\n{\n}\n"))
 	}
@@ -79,7 +102,7 @@ func (a *App) PlanPortableInstall(payload string, skipProcessCheck bool) (*gameP
 		return nil, err
 	}
 	after[addonListPath] = actionFile(patched)
-	return a.newGamePlan("install-bundle", after)
+	return a.newGamePlan("install-bundle", after, addonSource)
 }
 
 func portableMessage(text string, flags uintptr) uintptr {
