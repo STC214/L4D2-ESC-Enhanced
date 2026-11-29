@@ -37,6 +37,9 @@ def main():
         [str(out / 'local_cvars_test.exe')],
         common + [str(source / 'test_checkbox_bridge.cpp'), '/Fo' + str(out / 'checkbox.obj'), '/Fe' + str(out / 'checkbox_bridge_test.exe'), '/link', '/Brepro', '/MACHINE:X86', 'user32.lib'],
         [str(out / 'checkbox_bridge_test.exe')],
+        common + [str(source / 'test_flashlight_leaf_split.cpp'), '/Fo' + str(out / 'leaf_split.obj'),
+                  '/Fe' + str(out / 'leaf_split_test.exe'), '/link', '/Brepro', '/MACHINE:X86'],
+        [str(out / 'leaf_split_test.exe')],
         common + ['/LD', str(source / 'plugin.cpp'), '/Fo' + str(out / 'plugin.obj'), '/Fe' + str(out / 'CSessionDefaults.dll'), '/link', '/Brepro', '/MACHINE:X86', 'user32.lib', 'bcrypt.lib'],
         common + [str(source / 'test_plugin_contract.cpp'), '/Fo' + str(out / 'contract.obj'), '/Fe' + str(out / 'plugin_contract_test.exe'), '/link', '/Brepro', '/MACHINE:X86'],
         [str(out / 'plugin_contract_test.exe'), str(out / 'CSessionDefaults.dll')],
@@ -64,8 +67,10 @@ def main():
     config = (source / 'defaults_config.h').read_text(encoding='utf-8')
     helper_version, = re.findall(r'kHelperVersion\[\] = "([0-9.]+)";', config)
     flashlight_fov, = re.findall(r'kDefaultFlashlightFov = (\d+);', config)
+    flashlight_far, = re.findall(r'kDefaultFlashlightFar = (\d+);', config)
     report = {'scope': 'x86 build + standalone state model, not live game validation',
               'helper_version': helper_version, 'flashlight_fov': int(flashlight_fov),
+              'flashlight_far': int(flashlight_far),
               'gameui_profile_sha256': '321ec9b5865582330af61e81eb347da31cc213cc6c95b80d6d98170b8a5fbb40',
               'client_profile_sha256': client,
               'supported_profiles': [{'engine_sha256': e, 'client_sha256': c} for e, c in profiles],

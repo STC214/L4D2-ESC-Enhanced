@@ -79,27 +79,29 @@ int main() {
     for (const auto name : {"r_flashlightconstant", "r_flashlightfar"}) {
         Fake light;
         light.name = name;
-        const int maximum = std::strcmp(name, "r_flashlightfar") == 0 ? 3000 : 1;
-        assert(SetCheckedLocalInt(reinterpret_cast<CvarPrefix*>(&light), name, maximum));
-        assert(light.int_value == maximum && light.flags == (1 << 14));
+        const int value = std::strcmp(name, "r_flashlightfar") == 0 ? kDefaultFlashlightFar : 1;
+        assert(SetCheckedLocalInt(reinterpret_cast<CvarPrefix*>(&light), name, value));
+        assert(light.int_value == value && light.flags == (1 << 14));
     }
-    std::puts("PASS flashlight brightness 1 and reach 3000 use named setter with exact readback");
+    std::printf("PASS flashlight brightness 1 and reach %d use named setter with exact readback\n",
+                kDefaultFlashlightFar);
     FirstEscState once_per_map;
     Fake reach;
     reach.name = "r_flashlightfar";
     auto reach_raw = reinterpret_cast<CvarPrefix*>(&reach);
     assert(once_per_map.Update(true, true, 1, 0, "map1", true));
-    assert(SetCheckedLocalInt(reach_raw, reach.name, 3000));
+    assert(SetCheckedLocalInt(reach_raw, reach.name, kDefaultFlashlightFar));
     reach.SetInteger(1200); // User adjustment after initial defaults.
     for (int tick = 1; tick <= 100; ++tick) {
         if (once_per_map.Update(true, true, 1, static_cast<float>(tick), "map1", true))
-            SetCheckedLocalInt(reach_raw, reach.name, 3000);
+            SetCheckedLocalInt(reach_raw, reach.name, kDefaultFlashlightFar);
     }
     assert(reach.int_value == 1200);
     assert(once_per_map.Update(true, true, 1, 101, "map2", true));
-    assert(SetCheckedLocalInt(reach_raw, reach.name, 3000));
-    assert(reach.int_value == 3000);
-    std::puts("PASS map defaults preserve manual reach 1200 for 100 ticks/ESC; next map resets 3000");
+    assert(SetCheckedLocalInt(reach_raw, reach.name, kDefaultFlashlightFar));
+    assert(reach.int_value == kDefaultFlashlightFar);
+    std::printf("PASS map defaults preserve manual reach 1200 for 100 ticks/ESC; next map resets %d\n",
+                kDefaultFlashlightFar);
     FirstEscState fov_per_map;
     Fake cone;
     cone.name = "r_flashlightfov";

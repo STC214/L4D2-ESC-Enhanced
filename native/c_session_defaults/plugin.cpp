@@ -7,13 +7,16 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <intrin.h>
 #include <string>
+#include <string_view>
 #include <vector>
 #include "session_state.h"
 #include "local_cvars.h"
 #include "checkbox_bridge.h"
 #include "game_profiles.h"
 #include "defaults_config.h"
+#include "flashlight_leaf_split.h"
 
 // Deliberately version 1, matching the already installed Evolved core contract.
 class IL4NPluginV1 {
@@ -43,6 +46,134 @@ static std::atomic<bool> timer_ready{false};
 static std::atomic<HHOOK> bootstrap_hook{nullptr};
 static const GameProfile* game_profile = nullptr;
 static bool checkbox_disabled = false;
+static void Log(const char* message);
+static bool ModuleIdentityMatches(HMODULE module, const char* expected);
+
+namespace LeafFix {
+using namespace FlashlightLeaves;
+using Enumerate = bool(__thiscall*)(void*, const Point&, const Point&, void*, int);
+using Query = int(__thiscall*)(void*, const Point&, const Point&, Leaf*, int);
+using Emit = bool(__thiscall*)(void*, int, int);
+using Channel = void*(__thiscall*)(void*);
+using IsLoopback = bool(__thiscall*)(void*);
+static Enumerate original = nullptr;
+static Query query = nullptr;
+static void* site_return = nullptr;
+static void* known_object = nullptr;
+static void* const* loaded_world = nullptr;
+static DWORD owner_thread = 0;
+static void* local_channel = nullptr;
+static Channel current_channel = nullptr;
+static IsLoopback is_loopback = nullptr;
+static bool attempted = false;
+static bool installed = false;
+static bool logged_split = false;
+static bool logged_fallback = false;
+
+static bool LaunchFlag(std::wstring_view value) {
+    std::wstring_view remaining(GetCommandLineW());
+    while (!remaining.empty()) {
+        const auto first = remaining.find_first_not_of(L" \t\"");
+        if (first == remaining.npos) break;
+        remaining.remove_prefix(first);
+        const auto end = remaining.find_first_of(L" \t\"");
+        if (remaining.substr(0, end) == value) return true;
+        if (end == remaining.npos) break;
+        remaining.remove_prefix(end + 1);
+    }
+    return false;
+}
+
+__declspec(noinline) static bool __fastcall EnumerateForLight(void* object, void*, const Point& low,
+                                                             const Point& high, void* receiver, int context) {
+    if (_ReturnAddress() != site_return || object != known_object || !receiver ||
+        GetCurrentThreadId() != owner_thread || !local_channel || !*loaded_world ||
+        current_channel(engine_client) != local_channel ||
+        (*reinterpret_cast<void***>(local_channel))[6] != reinterpret_cast<void*>(is_loopback) ||
+        !is_loopback(local_channel))
+        return original(object, low, high, receiver, context);
+    const auto emit = reinterpret_cast<Emit>((*reinterpret_cast<void***>(receiver))[0]);
+    const auto result = FlashlightLeaves::Enumerate(low, high,
+        [object](const Point& min, const Point& max, Leaf* out) {
+            return query(object, min, max, out, kLeafLimit);
+        },
+        [receiver, context, emit](Leaf leaf) { return emit(receiver, leaf, context); });
+    bool* once = result.path == Path::Split ? &logged_split :
+        result.path == Path::Fallback ? &logged_fallback : nullptr;
+    if (once && !*once) {
+        *once = true;
+        char line[160]{};
+        std::snprintf(line, sizeof(line), "FLASHLIGHT_LEAF_%s: queries=%u leaves=%zu",
+                      result.path == Path::Split ? "SPLIT" : "FALLBACK", result.queries, result.leaves);
+        Log(line);
+    }
+    if (result.path == Path::Fallback) return original(object, low, high, receiver, context);
+    return true;
+}
+
+static void Ensure() {
+    if (attempted) return;
+    if (LaunchFlag(L"-c_no_flashlight_leaf_fix")) {
+        attempted = true;
+        return;
+    }
+    auto engine = GetModuleHandleW(L"engine.dll");
+    auto client = GetModuleHandleW(L"client.dll");
+    if (!engine || !client) return;
+    attempted = true;
+    if (game_profile != &kGameProfiles[1] || !ModuleIdentityMatches(client, game_profile->client_sha256)) {
+        Log("FLASHLIGHT_LEAF_DISABLED: unsupported engine/client pair");
+        return;
+    }
+    auto e = reinterpret_cast<unsigned char*>(engine);
+    auto c = reinterpret_cast<unsigned char*>(client);
+    constexpr unsigned char call[] = {0x51, 0x8b, 0xc8, 0xff, 0xd2, 0x8b, 0x45, 0xf4};
+    auto table = reinterpret_cast<void**>(e + 0x3728f8);
+    auto object = e + 0x427ce0;
+    if (std::memcmp(c + 0xd27f1, call, sizeof(call)) ||
+        *reinterpret_cast<void***>(object) != table ||
+        table[2] != e + 0xc64f0 || table[6] != e + 0xc63e0) {
+        Log("FLASHLIGHT_LEAF_DISABLED: spatial ABI or call-site mismatch");
+        return;
+    }
+    original = reinterpret_cast<Enumerate>(table[2]);
+    query = reinterpret_cast<Query>(table[6]);
+    site_return = c + 0xd27f6;
+    known_object = object;
+    owner_thread = GetCurrentThreadId();
+    loaded_world = reinterpret_cast<void* const*>(e + 0x42ffb4);
+    current_channel = reinterpret_cast<Channel>((*reinterpret_cast<void***>(engine_client))[74]);
+    is_loopback = reinterpret_cast<IsLoopback>(e + 0x1b1270);
+    auto slot = &table[2];
+    DWORD protection = 0, ignored = 0;
+    if (!VirtualProtect(slot, sizeof(*slot), PAGE_READWRITE, &protection)) {
+        Log("FLASHLIGHT_LEAF_DISABLED: slot protection");
+        return;
+    }
+    const auto previous = InterlockedCompareExchangePointer(slot, reinterpret_cast<void*>(&EnumerateForLight),
+                                                             reinterpret_cast<void*>(original));
+    if (!VirtualProtect(slot, sizeof(*slot), protection, &ignored)) {
+        if (previous == reinterpret_cast<void*>(original))
+            InterlockedCompareExchangePointer(slot, previous, reinterpret_cast<void*>(&EnumerateForLight));
+        VirtualProtect(slot, sizeof(*slot), protection, &ignored);
+        Log("FLASHLIGHT_LEAF_DISABLED: original slot restored after protection failure");
+        return;
+    }
+    installed = previous == reinterpret_cast<void*>(original);
+    Log(installed ? "FLASHLIGHT_LEAF_READY: scoped L4D2 flashlight caller, loopback only" :
+        "FLASHLIGHT_LEAF_DISABLED: query slot changed before install");
+}
+
+static void UpdateScope(void* channel, bool playable) {
+    if (!installed || GetCurrentThreadId() != owner_thread) return;
+    void* next = nullptr;
+    if (playable && channel &&
+        (*reinterpret_cast<void***>(channel))[6] == reinterpret_cast<void*>(is_loopback) &&
+        is_loopback(channel)) next = channel;
+    if (next && next != local_channel) Log("FLASHLIGHT_LEAF_ACTIVE: playable loopback map");
+    local_channel = next;
+}
+}
 
 static void CALLBACK Timer(HWND, UINT, UINT_PTR, DWORD);
 
@@ -244,8 +375,12 @@ static void EnsureCheckboxBridge() {
 }
 
 static void Poll() {
-    if (disabled || (!engine_client && !EnsureEngine())) return;
+    if (disabled || (!engine_client && !EnsureEngine())) {
+        LeafFix::UpdateScope(nullptr, false);
+        return;
+    }
     EnsureCheckboxBridge();
+    LeafFix::Ensure();
     CheckboxBridge::PollPending();
     using Bool = bool(__thiscall*)(void*);
     using Pointer = void*(__thiscall*)(void*);
@@ -254,6 +389,7 @@ static void Poll() {
     using Command = void(__thiscall*)(void*, const char*);
     const bool connected = Method<Bool>(engine_client, 27)(engine_client);
     if (!connected) {
+        LeafFix::UpdateScope(nullptr, false);
         map_defaults.Update(false, false, 0, -1, "", false);
         session.Update(false, false, 0, -1);
         return;
@@ -261,6 +397,7 @@ static void Poll() {
     const bool active = Method<Bool>(engine_client, 26)(engine_client);
     void* channel = Method<Pointer>(engine_client, 74)(engine_client);
     if (!channel) {
+        LeafFix::UpdateScope(nullptr, false);
         map_defaults.Update(connected, active, 0, -1, "", true);
         return;
     }
@@ -269,6 +406,7 @@ static void Poll() {
     const float age = Method<Float>(channel, 3)(channel);
     const bool playback = Method<Bool>(channel, 8)(channel);
     const bool background = BackgroundMap(level);
+    LeafFix::UpdateScope(channel, active && !background && !playback && level && *level);
     if (session.Update(connected, active, reinterpret_cast<std::uintptr_t>(channel), age,
                        background, playback)) {
         // Same path as user console execution; no server/cheat-policy changes.
@@ -282,7 +420,7 @@ static void Poll() {
         for (const char* name : {"r_RainParticleDensity", "r_SnowParticles", "fog_override",
                                  "fog_enable", "cl_ragdoll_maxcount"}) SetLocalInteger(name, 0);
         SetLocalInteger("r_flashlightconstant", 1);
-        SetLocalInteger("r_flashlightfar", 3000);
+        SetLocalInteger("r_flashlightfar", kDefaultFlashlightFar);
         SetLocalInteger("r_flashlightfov", kDefaultFlashlightFov);
         SetLocalInteger("sv_disable_glow_survivors", 0, true);
         SetLocalInteger("sv_disable_glow_faritems", 0, true);
@@ -307,6 +445,7 @@ static void CALLBACK Timer(HWND, UINT, UINT_PTR, DWORD) {
             timer_id = 0;
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+        LeafFix::UpdateScope(nullptr, false);
         disabled = true;
         KillTimer(nullptr, timer_id);
         timer_id = 0;

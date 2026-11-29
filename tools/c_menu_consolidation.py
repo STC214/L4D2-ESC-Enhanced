@@ -42,8 +42,9 @@ CHANGED = {MENU, CFG, CHAT, LAYOUT, *SUBMENUS, *TEXTURES}
 PATCH = ROOT / "reports/c_menu_consolidation/patch.zip"
 DIFF = ROOT / "reports/c_menu_consolidation/menus.patch"
 BUNDLE = ROOT / "dist/C_session_release.zip"
-FLASHLIGHT_FOV, = re.findall(r"kDefaultFlashlightFov = (\d+);",
-                            (ROOT / "native/c_session_defaults/defaults_config.h").read_text(encoding="utf-8"))
+DEFAULTS = (ROOT / "native/c_session_defaults/defaults_config.h").read_text(encoding="utf-8")
+FLASHLIGHT_FOV, = re.findall(r"kDefaultFlashlightFov = (\d+);", DEFAULTS)
+FLASHLIGHT_FAR, = re.findall(r"kDefaultFlashlightFar = (\d+);", DEFAULTS)
 LEFT_COLUMN_ORDER = (
     "BtnReturnToGame", "BtnGoIdle", "BtnCallAVote", "BtnInviteFriends",
     "BtnLeaderboard", "BtnStatsAndAchievements", "BtnAddons", "BtnAudio1",
@@ -153,6 +154,7 @@ def transform(files, width=1280, height=720):
     # cannot overwrite the new map default with the historical 53.
     cfg = files[CFG].decode("utf-8")
     cfg = re.sub(r"(?m)^r_flashlightfov \d+$", "r_flashlightfov " + FLASHLIGHT_FOV, cfg)
+    cfg = re.sub(r"(?m)^r_flashlightfar \d+$", "r_flashlightfar " + FLASHLIGHT_FAR, cfg)
     cfg = cfg.replace("1280x720", f"{width}x{height}")
     cfg = re.sub(r"(?m)^net_graphheight \d+$", "net_graphheight " + str(height - 100), cfg)
     cfg += "\n// Weather defaults; apply once on a new connection, never every ESC.\n"
@@ -191,6 +193,7 @@ def validate(files, width=None, height=None):
     cfg = dict(line.split() for line in files[CFG].decode("utf-8").splitlines()
                if line.strip() and not line.lstrip().startswith("//"))
     assert cfg["r_flashlightfov"] == FLASHLIGHT_FOV
+    assert cfg["r_flashlightfar"] == FLASHLIGHT_FAR
     for command in ("r_RainParticleDensity", "r_SnowParticles", "fog_override", "fog_enable"):
         assert cfg[command] == "0"
     for command in ("r_rainparticledensity", "r_snowparticles", "fog_override", "fog_enable"):
@@ -220,35 +223,38 @@ def validate(files, width=None, height=None):
     assert not audit["errors"], audit["errors"]
     print(f"PASS {len(files)} CRC members; {len(bindings(files))} distinct bindings; zero duplicate writers")
     print("PASS unified FOV 50..200; camera offset -1000..1000; weather minima/defaults all 0")
-    print("PASS pinned mean-190 LED + no-fade/RGB2x shader integrated; unrelated HUD/TUMTaRA unchanged")
+    print("PASS pinned mean-190 LED + round-two no-fade shader integrated; unrelated HUD/TUMTaRA unchanged")
     return audit
 
 
-def package():
-    validate(read(OUTPUT))
-    build = json.loads((ROOT / "reports/c_session_plugin_build.json").read_text(encoding="utf-8"))
-    assert sha(DLL.read_bytes()) == build["dll_sha256"]
-    payload = {"left4dead2/addons/" + C_FILENAME: OUTPUT.read_bytes(),
-               "bin/neko/plugins/CSessionDefaults.dll": DLL.read_bytes()}
+def package(output=OUTPUT, dll=DLL, bundle=BUNDLE, build_report=None):
+    validate(read(output))
+    if build_report is None:
+        build_report = ROOT / "reports/c_session_plugin_build.json"
+    build = json.loads(build_report.read_text(encoding="utf-8"))
+    assert sha(dll.read_bytes()) == build["dll_sha256"]
+    payload = {"left4dead2/addons/" + C_FILENAME: output.read_bytes(),
+               "bin/neko/plugins/CSessionDefaults.dll": dll.read_bytes()}
     manifest = {"runtime_status": "NOT_TESTED", "helper_version": build["helper_version"],
                 "checkbox_commit": "10 C_ESC_BOOL controls; native ApplyChanges; deferred render readback, timeout without retry or retained UI pointer; pinned GameUI runtime bridge",
                 "chat_layout": "center of speed/weapon gap; input bottom aligned to player HealthBorder",
                 "local_defaults": "weather and client ragdoll count 0 once per map, named setter/readback, flags unchanged",
                 "engine_sha256": build["engine_profile_sha256"],
                 "flashlight_cone": f"{FLASHLIGHT_FOV} once per playable map entry, no ESC dependency or subsequent enforcement",
-                "flashlight_rendering": "integrated DXT5 mean190 and no-end-fade/RGB2x PS30",
+                "flashlight_far": int(FLASHLIGHT_FAR),
+                "flashlight_rendering": "mean-190 DXT5, round-two no-end-fade PS30, local projection leaf recovery via DLL",
                 "outline_defaults": "two named replicated outline controls -> 0 once per map; server may override",
                 "files": {p: sha(b) for p, b in payload.items()}}
     payload["manifest.json"] = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode()
-    with zipfile.ZipFile(BUNDLE, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+    with zipfile.ZipFile(bundle, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for path, data in sorted(payload.items()):
             info = zipfile.ZipInfo(path, date_time=(1980, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             archive.writestr(info, data)
-    with zipfile.ZipFile(BUNDLE) as archive:
+    with zipfile.ZipFile(bundle) as archive:
         assert archive.testzip() is None
         assert {p: archive.read(p) for p in archive.namelist()} == payload
-    print("PASS two-part install bundle reopened: " + str(BUNDLE))
+    print("PASS two-part install bundle reopened: " + str(bundle))
 
 
 def build(width=1280, height=720):

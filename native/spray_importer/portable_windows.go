@@ -10,10 +10,10 @@ import (
 	"unsafe"
 )
 
-// The local refresh packager sets these immutable-at-runtime pins at link time.
-// Unversioned builds still use the original portable release pair.
-var portableCVPKHash = "8a4f8578a1385e6238de779f42921d25d8df97556d16e245cdc74da6586bb476"
-var portableCDLLHash = "d20fdaf5faefc335ac470e5a1416f4b53b4a8bf7f898c26472dad4b04724cef2"
+// Canonical v1.15.4 pair. Release tooling independently verifies the payload
+// and supplies the same immutable-at-runtime hashes when linking the ZIP EXE.
+var portableCVPKHash = "c2afc17e125effd572185b53629a4f1da38b298851538ebef6941817fefde74b"
+var portableCDLLHash = "dcf9a2789111937739899d1bdca5b04bc6d311f56b8603e6d8d0586c0f23478c"
 
 const portableBaseHash = "27cd1dbfdba0e9fbdb02c0340a3fc6fe89298315a1a6edc0020248868f37ec70"
 
