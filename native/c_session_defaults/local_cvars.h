@@ -42,14 +42,19 @@ public:
     virtual int GetSplitScreenPlayerSlot() const = 0;
 };
 
-inline bool SetCheckedLocalInt(CvarPrefix* var, const char* name, int value, bool outline_default = false) {
-    if (!var || !var->parent || var->parent->parent != var->parent) return false;
-    // Explicit one-shot outline defaults only. No flag removal or enforcement;
-    // a remote server may subsequently overwrite these replicated values.
-    const bool outline_zero = outline_default && value == 0 && name &&
+enum class ReplicatedDefault { None, Outline, GunPunch };
+
+inline bool SetCheckedLocalInt(CvarPrefix* var, const char* name, int value,
+                               ReplicatedDefault policy = ReplicatedDefault::None) {
+    if (!name || !var || !var->parent || var->parent->parent != var->parent) return false;
+    // Exact one-shot exceptions, with no flag removal or enforcement.
+    const bool outline_zero = policy == ReplicatedDefault::Outline && value == 0 &&
         (!std::strcmp(name, "sv_disable_glow_survivors") || !std::strcmp(name, "sv_disable_glow_faritems"));
-    if (outline_default && !outline_zero) return false;
-    if (((var->base.flags | var->parent->base.flags) & (1 << 13)) && !outline_zero) return false;
+    const bool punch_zero = policy == ReplicatedDefault::GunPunch && value == 0 &&
+        !std::strcmp(name, "z_gun_vertical_punch");
+    const bool allowed = outline_zero || punch_zero;
+    if (policy != ReplicatedDefault::None && !allowed) return false;
+    if (((var->base.flags | var->parent->base.flags) & (1 << 13)) && !allowed) return false;
     auto iface = reinterpret_cast<LocalIConVar*>(reinterpret_cast<char*>(var) + sizeof(CommandPrefix));
     const char* actual = iface->GetName();
     if (!actual || std::strcmp(actual, name)) return false;

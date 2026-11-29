@@ -10,10 +10,10 @@ import (
 	"unsafe"
 )
 
-// Canonical v1.15.4 pair. Release tooling independently verifies the payload
+// Canonical v1.15.5 pair. Release tooling independently verifies the payload
 // and supplies the same immutable-at-runtime hashes when linking the ZIP EXE.
-var portableCVPKHash = "c2afc17e125effd572185b53629a4f1da38b298851538ebef6941817fefde74b"
-var portableCDLLHash = "dcf9a2789111937739899d1bdca5b04bc6d311f56b8603e6d8d0586c0f23478c"
+var portableCVPKHash = "d275fb52593f80aad384970df5755b582043540f3c71ca9a563184cb4e281a0a"
+var portableCDLLHash = "bc80522ca4b24a740073244905c97afdebeb04b877be3ce7bc24e7411593836f"
 
 const portableBaseHash = "27cd1dbfdba0e9fbdb02c0340a3fc6fe89298315a1a6edc0020248868f37ec70"
 

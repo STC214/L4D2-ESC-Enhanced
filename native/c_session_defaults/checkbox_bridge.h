@@ -7,7 +7,7 @@
 #include "local_cvars.h"
 
 // Exact inspected GameUI x86 profile. No game file, CVar flag, or arbitrary
-// option dialog is changed. Only our uniquely named ten controls auto-commit.
+// option dialog is changed. Only our uniquely named controls auto-commit.
 namespace CheckboxBridge {
 using Logger = void (*)(const char*);
 using Handler = void (__thiscall*)(void*);
@@ -22,7 +22,9 @@ inline constexpr unsigned char Prefix[] = {0x56, 0x8b, 0xf1, 0x8b, 0x06};
 inline constexpr const char* Names[] = {
     "mat_monitorgamma_tv_enabled", "closecaption", "gameinstructor_enable",
     "sv_disable_glow_survivors", "sv_disable_glow_faritems", "director_show_intensity",
-    "mat_fullbright", "nav_edit", "fog_override", "fog_enable"
+    "mat_fullbright", "nav_edit", "fog_override", "fog_enable",
+    "cam_collision", "z_gun_vertical_punch", "r_flashlightmuzzleflash",
+    "r_flashlight_attach_to_viewmodel", "cl_crosshair_dynamic", "net_graphproportionalfont", "net_graphshowinterp"
 };
 using Clock = ULONGLONG (WINAPI*)();
 inline Clock clock = GetTickCount64;

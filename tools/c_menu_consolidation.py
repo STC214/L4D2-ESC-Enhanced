@@ -26,7 +26,7 @@ from tumtara_integration import validate as validate_tumtara
 from verify_menu import coordinate
 from vpk import read, write
 from c_flashlight_assets import TEXTURES, SHADER, ADDED, payload as flashlight_payload, validate as validate_flashlight
-from c_binary_switches import convert as convert_switch, validate as validate_switches, ordered_settings, layout_changes, bridge_navigation, CONTROL
+from c_binary_switches import convert as convert_switch, validate as validate_switches, ordered_settings, layout_changes, bridge_navigation, CONTROL, SWITCHES
 
 BASE = ROOT / "originals/C_before_menu_consolidation.vpk"
 BASE_HASH = "b6b4819c711728d5a647ca341f1c93aef480294171bc55b824e3f0bcb58dc650"
@@ -45,6 +45,9 @@ BUNDLE = ROOT / "dist/C_session_release.zip"
 DEFAULTS = (ROOT / "native/c_session_defaults/defaults_config.h").read_text(encoding="utf-8")
 FLASHLIGHT_FOV, = re.findall(r"kDefaultFlashlightFov = (\d+);", DEFAULTS)
 FLASHLIGHT_FAR, = re.findall(r"kDefaultFlashlightFar = (\d+);", DEFAULTS)
+MUZZLE_FLASH, = re.findall(r"kDefaultMuzzleFlash = ([01]);", DEFAULTS)
+DYNAMIC_FLASHLIGHT, = re.findall(r"kDefaultDynamicFlashlight = ([01]);", DEFAULTS)
+GUN_PUNCH, = re.findall(r"kDefaultGunPunch = ([01]);", DEFAULTS)
 LEFT_COLUMN_ORDER = (
     "BtnReturnToGame", "BtnGoIdle", "BtnCallAVote", "BtnInviteFriends",
     "BtnLeaderboard", "BtnStatsAndAchievements", "BtnAddons", "BtnAudio1",
@@ -155,6 +158,8 @@ def transform(files, width=1280, height=720):
     cfg = files[CFG].decode("utf-8")
     cfg = re.sub(r"(?m)^r_flashlightfov \d+$", "r_flashlightfov " + FLASHLIGHT_FOV, cfg)
     cfg = re.sub(r"(?m)^r_flashlightfar \d+$", "r_flashlightfar " + FLASHLIGHT_FAR, cfg)
+    cfg += "\nr_flashlightmuzzleflash " + MUZZLE_FLASH + "\n"
+    cfg += "r_flashlight_attach_to_viewmodel " + DYNAMIC_FLASHLIGHT + "\n"
     cfg = cfg.replace("1280x720", f"{width}x{height}")
     cfg = re.sub(r"(?m)^net_graphheight \d+$", "net_graphheight " + str(height - 100), cfg)
     cfg += "\n// Weather defaults; apply once on a new connection, never every ESC.\n"
@@ -194,6 +199,9 @@ def validate(files, width=None, height=None):
                if line.strip() and not line.lstrip().startswith("//"))
     assert cfg["r_flashlightfov"] == FLASHLIGHT_FOV
     assert cfg["r_flashlightfar"] == FLASHLIGHT_FAR
+    assert cfg["r_flashlightmuzzleflash"] == MUZZLE_FLASH
+    assert cfg["r_flashlight_attach_to_viewmodel"] == DYNAMIC_FLASHLIGHT
+    assert "z_gun_vertical_punch" not in cfg, "Replicated gun punch uses the verified map-entry setter, not exec"
     for command in ("r_RainParticleDensity", "r_SnowParticles", "fog_override", "fog_enable"):
         assert cfg[command] == "0"
     for command in ("r_rainparticledensity", "r_snowparticles", "fog_override", "fog_enable"):
@@ -236,7 +244,10 @@ def package(output=OUTPUT, dll=DLL, bundle=BUNDLE, build_report=None):
     payload = {"left4dead2/addons/" + C_FILENAME: output.read_bytes(),
                "bin/neko/plugins/CSessionDefaults.dll": dll.read_bytes()}
     manifest = {"runtime_status": "NOT_TESTED", "helper_version": build["helper_version"],
-                "checkbox_commit": "10 C_ESC_BOOL controls; native ApplyChanges; deferred render readback, timeout without retry or retained UI pointer; pinned GameUI runtime bridge",
+                "checkbox_commit": f"{len(SWITCHES)} C_ESC_BOOL controls; native ApplyChanges; deferred render readback; pinned GameUI runtime bridge",
+                "muzzle_flash": f"{MUZZLE_FLASH} once per playable map entry; manual toggle preserved until the next map",
+                "dynamic_flashlight": f"{DYNAMIC_FLASHLIGHT} once per playable map entry",
+                "gun_punch": f"{GUN_PUNCH} once per playable map; native readback, no enforcement",
                 "chat_layout": "center of speed/weapon gap; input bottom aligned to player HealthBorder",
                 "local_defaults": "weather and client ragdoll count 0 once per map, named setter/readback, flags unchanged",
                 "engine_sha256": build["engine_profile_sha256"],
@@ -257,32 +268,33 @@ def package(output=OUTPUT, dll=DLL, bundle=BUNDLE, build_report=None):
     print("PASS two-part install bundle reopened: " + str(bundle))
 
 
-def build(width=1280, height=720):
+def build(width=1280, height=720, *, output=OUTPUT, dll=DLL, bundle=BUNDLE, patch=PATCH,
+          diff_path=DIFF, build_report=None):
     from build_c_mod import validate_resolution
     validate_resolution(width, height)
     before = baseline()
     files = transform(before, width, height)
     validate(files)
-    write(OUTPUT, files)
-    assert read(OUTPUT) == files
-    PATCH.parent.mkdir(parents=True, exist_ok=True)
+    write(output, files)
+    assert read(output) == files
+    patch.parent.mkdir(parents=True, exist_ok=True)
     diff = "".join("".join(difflib.unified_diff(
         before[p].decode("utf-8-sig").splitlines(keepends=True),
         files[p].decode("utf-8-sig").splitlines(keepends=True),
         fromfile="a/" + p, tofile="b/" + p)) for p in sorted(CHANGED) if p.endswith((".res", ".cfg")))
-    DIFF.write_text(diff, encoding="utf-8", newline="\n")
-    manifest = {"base_sha256": BASE_HASH, "result_sha256": sha(OUTPUT.read_bytes()),
+    diff_path.write_text(diff, encoding="utf-8", newline="\n")
+    manifest = {"base_sha256": BASE_HASH, "result_sha256": sha(output.read_bytes()),
                 "width": width, "height": height,
-                "helper_before": OLD_DLL_HASH, "helper_after": sha(DLL.read_bytes()),
+                "helper_before": OLD_DLL_HASH, "helper_after": sha(dll.read_bytes()),
                 "changes": {p: {"before": sha(before[p]) if p in before else None, "after": sha(files[p])} for p in sorted(CHANGED | ADDED)}}
-    with zipfile.ZipFile(PATCH, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+    with zipfile.ZipFile(patch, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
-        archive.writestr("menus.patch", DIFF.read_bytes())
-        archive.writestr("CSessionDefaults.dll", DLL.read_bytes())
+        archive.writestr("menus.patch", diff_path.read_bytes())
+        archive.writestr("CSessionDefaults.dll", dll.read_bytes())
         for path in sorted(CHANGED | ADDED):
             archive.writestr("payload/" + path, files[path])
-    package()
-    print("RESULT SHA256 " + sha(OUTPUT.read_bytes()))
+    package(output, dll, bundle, build_report)
+    print("RESULT SHA256 " + sha(output.read_bytes()))
 
 
 def replay():

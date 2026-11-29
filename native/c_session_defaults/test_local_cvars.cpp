@@ -58,22 +58,22 @@ int main() {
         outline.flags = 1 << 13;
         auto object = reinterpret_cast<CvarPrefix*>(&outline);
         assert(!SetCheckedLocalInt(object, name, 0));
-        assert(SetCheckedLocalInt(object, name, 0, true));
+        assert(SetCheckedLocalInt(object, name, 0, ReplicatedDefault::Outline));
         assert(outline.int_value == 0 && outline.flags == (1 << 13));
-        assert(!SetCheckedLocalInt(object, name, 1, true));
+        assert(!SetCheckedLocalInt(object, name, 1, ReplicatedDefault::Outline));
         FirstEscState outline_map;
         assert(outline_map.Update(true, true, 1, 0, "map1", true));
-        assert(SetCheckedLocalInt(object, name, 0, true));
+        assert(SetCheckedLocalInt(object, name, 0, ReplicatedDefault::Outline));
         outline.SetInteger(1);
         for (int tick = 1; tick <= 100; ++tick) {
             if (outline_map.Update(true, true, 1, static_cast<float>(tick), "map1", true))
-                SetCheckedLocalInt(object, name, 0, true);
+                SetCheckedLocalInt(object, name, 0, ReplicatedDefault::Outline);
         }
         assert(outline.int_value == 1);
         assert(outline_map.Update(true, true, 1, 101, "map2", true));
-        assert(SetCheckedLocalInt(object, name, 0, true));
+        assert(SetCheckedLocalInt(object, name, 0, ReplicatedDefault::Outline));
         outline.name = "unrelated_replicated";
-        assert(!SetCheckedLocalInt(object, outline.name, 0, true));
+        assert(!SetCheckedLocalInt(object, outline.name, 0, ReplicatedDefault::Outline));
     }
     std::puts("PASS replicated outline allowlist: only two exact names and value 0; flags unchanged");
     for (const auto name : {"r_flashlightconstant", "r_flashlightfar"}) {
@@ -131,6 +131,47 @@ int main() {
     std::puts("PASS inactive/null-channel reload resets same map once; active metadata gap preserves manual value");
     std::printf("PASS map entry FOV %d without ESC; manual 80 preserved for 100 ticks; next map resets %d\n",
                 kDefaultFlashlightFov, kDefaultFlashlightFov);
+    FirstEscState muzzle_map;
+    Fake muzzle;
+    muzzle.name = "r_flashlightmuzzleflash";
+    auto muzzle_raw = reinterpret_cast<CvarPrefix*>(&muzzle);
+    const auto apply_muzzle = [&](const char* level) {
+        if (muzzle_map.Update(true, true, 1, 1, level, true))
+            assert(SetCheckedLocalInt(muzzle_raw, muzzle.name, kDefaultMuzzleFlash));
+    };
+    apply_muzzle("map1");
+    assert(muzzle.int_value == 0);
+    muzzle.SetInteger(1);
+    for (int repeat = 0; repeat < 100; ++repeat) apply_muzzle("map1");
+    assert(muzzle.int_value == 1);
+    apply_muzzle("map2");
+    assert(muzzle.int_value == 0 && muzzle.flags == (1 << 14));
+    std::puts("PASS muzzle flash off on map entry without ESC, manual toggle preserved, next map restores 0");
+    FirstEscState switch_map;
+    Fake dynamic, punch;
+    dynamic.name = "r_flashlight_attach_to_viewmodel";
+    punch.name = "z_gun_vertical_punch";
+    punch.flags |= 1 << 13;
+    auto dynamic_raw = reinterpret_cast<CvarPrefix*>(&dynamic);
+    auto punch_raw = reinterpret_cast<CvarPrefix*>(&punch);
+    assert(!SetCheckedLocalInt(punch_raw, punch.name, 0));
+    assert(!SetCheckedLocalInt(punch_raw, punch.name, 0, ReplicatedDefault::Outline));
+    assert(!SetCheckedLocalInt(punch_raw, punch.name, 1, ReplicatedDefault::GunPunch));
+    assert(!SetCheckedLocalInt(dynamic_raw, dynamic.name, 0, ReplicatedDefault::GunPunch));
+    const auto apply_switches = [&](const char* level) {
+        if (!switch_map.Update(true, true, 1, 1, level, true)) return;
+        assert(SetCheckedLocalInt(dynamic_raw, dynamic.name, kDefaultDynamicFlashlight));
+        assert(SetCheckedLocalInt(punch_raw, punch.name, kDefaultGunPunch, ReplicatedDefault::GunPunch));
+    };
+    apply_switches("map1");
+    assert(dynamic.int_value == 0 && punch.int_value == 0);
+    dynamic.SetInteger(1);
+    punch.SetInteger(1);
+    for (int tick = 0; tick < 100; ++tick) apply_switches("map1");
+    assert(dynamic.int_value == 1 && punch.int_value == 1);
+    apply_switches("map2");
+    assert(dynamic.int_value == 0 && punch.int_value == 0 && punch.flags == ((1 << 14) | (1 << 13)));
+    std::puts("PASS dynamic flashlight and gun punch default 0 once per map; manual values survive until next map");
     std::puts("PASS pinned x86 ConVar prefix, named local setter/readback, unchanged flags, replicated/name/null rejection");
     return 0;
 }

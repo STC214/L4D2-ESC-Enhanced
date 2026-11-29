@@ -321,7 +321,7 @@ static bool EnsureLocalCvars() {
     return true;
 }
 
-static bool SetLocalInteger(const char* name, int value, bool outline_default = false) {
+static bool SetLocalInteger(const char* name, int value, ReplicatedDefault policy = ReplicatedDefault::None) {
     if (!EnsureLocalCvars()) return false;
     using Find = CvarPrefix*(__thiscall*)(void*, const char*);
     CvarPrefix* var = Method<Find>(cvar_interface, 12)(cvar_interface, name);
@@ -340,7 +340,7 @@ static bool SetLocalInteger(const char* name, int value, bool outline_default = 
             (owner != GetModuleHandleW(L"client.dll") && owner != GetModuleHandleW(L"vstdlib.dll") &&
              owner != GetModuleHandleW(L"engine.dll"))) return false;
     }
-    const bool ok = SetCheckedLocalInt(var, name, value, outline_default);
+    const bool ok = SetCheckedLocalInt(var, name, value, policy);
     char message[180]{};
     std::snprintf(message, sizeof(message), "%s: %s requested=%d actual=%d; flags unchanged",
                   ok ? "DEFAULT_VERIFIED" : "DEFAULT_FAILED", name, value,
@@ -415,15 +415,17 @@ static void Poll() {
     }
     if (EnsureLocalCvars() && map_defaults.Update(connected, active,
             reinterpret_cast<std::uintptr_t>(channel), age, level, true, background, playback)) {
-        // Named client-render/physics defaults only. Do not remove flags or
-        // touch replicated server variables. Apply once per map, not a lock.
+        // Apply named defaults once per map; never remove flags or lock values.
         for (const char* name : {"r_RainParticleDensity", "r_SnowParticles", "fog_override",
                                  "fog_enable", "cl_ragdoll_maxcount"}) SetLocalInteger(name, 0);
         SetLocalInteger("r_flashlightconstant", 1);
         SetLocalInteger("r_flashlightfar", kDefaultFlashlightFar);
         SetLocalInteger("r_flashlightfov", kDefaultFlashlightFov);
-        SetLocalInteger("sv_disable_glow_survivors", 0, true);
-        SetLocalInteger("sv_disable_glow_faritems", 0, true);
+        SetLocalInteger("r_flashlightmuzzleflash", kDefaultMuzzleFlash);
+        SetLocalInteger("r_flashlight_attach_to_viewmodel", kDefaultDynamicFlashlight);
+        SetLocalInteger("z_gun_vertical_punch", kDefaultGunPunch, ReplicatedDefault::GunPunch);
+        SetLocalInteger("sv_disable_glow_survivors", 0, ReplicatedDefault::Outline);
+        SetLocalInteger("sv_disable_glow_faritems", 0, ReplicatedDefault::Outline);
         Log("OUTLINE_DEFAULTS: attempted zero once; server replication may override, no flag changes");
         Log("MAP_DEFAULTS: local weather/corpse/light defaults attempted once; see per-value readback");
     }

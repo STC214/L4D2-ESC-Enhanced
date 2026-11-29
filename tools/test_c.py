@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import re
 import struct
 import subprocess
@@ -27,6 +28,9 @@ from kv_audit import parse, scalars
 from proxy_model import ScalarModel, speed_samples
 from verify_c_mod import CFG, validate_files
 from vpk import read, write
+
+TEST_VPK = Path(os.environ["C_TEST_VPK"]) if "C_TEST_VPK" in os.environ else OUTPUT
+TEST_PATCH = Path(os.environ["C_TEST_PATCH"]) if "C_TEST_PATCH" in os.environ else PATCH
 
 
 class KeyValuesTests(unittest.TestCase):
@@ -106,10 +110,10 @@ class ArchiveTests(unittest.TestCase):
                 read(path)
 
     def test_patch_bundle_complete(self):
-        with zipfile.ZipFile(PATCH) as archive:
+        with zipfile.ZipFile(TEST_PATCH) as archive:
             self.assertIsNone(archive.testzip())
             manifest = json.loads(archive.read("manifest.json"))
-            self.assertEqual(manifest["result_sha256"], hashlib.sha256(OUTPUT.read_bytes()).hexdigest())
+            self.assertEqual(manifest["result_sha256"], hashlib.sha256(TEST_VPK.read_bytes()).hexdigest())
             expected = {"manifest.json", "menus.patch", "CSessionDefaults.dll"} | {"payload/" + n for n in manifest["changes"]}
             self.assertEqual(set(archive.namelist()), expected)
             for name, hashes in manifest["changes"].items():
@@ -119,10 +123,10 @@ class ArchiveTests(unittest.TestCase):
 class WholePackageTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.files = read(OUTPUT)
+        cls.files = read(TEST_VPK)
 
     def test_all_static_members_and_speed_model(self):
-        self.assertEqual(inspect(OUTPUT)["errors"], [])
+        self.assertEqual(inspect(TEST_VPK)["errors"], [])
 
     def test_exact_latest_c_delta_and_toolbox_preserved(self):
         before = read(BEFORE)
@@ -159,23 +163,31 @@ class WholePackageTests(unittest.TestCase):
                 validate_files(bad, 1280, 720)
 
     def test_binary_options_have_scoped_checkbox_commit_binding_and_effect_labels(self):
-        from c_binary_switches import SWITCHES, CONTROL, validate as validate_switches
+        from c_binary_switches import SWITCHES, CONTROL, LABEL_PREFIX, validate as validate_switches
         from inspect_menu import blocks, fields
         text = self.files["resource/ui/l4d360ui/ingamemainmenu.res"].decode("utf-8-sig")
         validate_switches(text)
         nodes = {fields(b).get("concommand", "").lower(): fields(b) for _, _, _, b in blocks(text)}
         texts = {fields(b).get("concommand", "").lower(): b for _, _, _, b in blocks(text)}
+        labels = {name: fields(b) for name, _, _, b in blocks(text) if name.startswith(LABEL_PREFIX)}
         for command in SWITCHES:
             self.assertEqual(nodes[command]["controlname"], CONTROL)
             self.assertEqual(nodes[command]["fieldname"], "C_ESC_BOOL_" + command)
             self.assertEqual(nodes[command]["cvar_name"].lower(), command)
             self.assertNotIn('"BtnDropButton"', texts[command])
-            self.assertEqual(re.findall(r'"labeltext"\s+"([^"\n]+)"', texts[command], re.I), [SWITCHES[command]])
-        for command in ("r_flashlightconstant", "r_rainparticledensity", "r_snowparticles", "cl_ragdoll_maxcount", "r_flashlightfov"):
+            self.assertEqual(nodes[command]["labeltext"], " ")
+            self.assertEqual((labels[LABEL_PREFIX + command]["labeltext"],
+                              labels[LABEL_PREFIX + command]["mouseinputenabled"],
+                              labels[LABEL_PREFIX + command]["keyboardinputenabled"]), (SWITCHES[command], "0", "0"))
+        for command in ("r_flashlightconstant", "r_rainparticledensity", "r_snowparticles", "cl_ragdoll_maxcount",
+                        "r_flashlightfov", "r_drawclipbrushes", "hidehud", "c_maxyaw", "net_graph"):
             self.assertEqual(nodes[command]["controlname"], "SliderControl")
         header = (ROOT / "native/c_session_defaults/checkbox_bridge.h").read_text(encoding="utf-8")
-        for command in SWITCHES:
-            self.assertIn('"' + command + '"', header)
+        names = header.split("Names[] = {", 1)[1].split("};", 1)[0]
+        self.assertCountEqual(re.findall(r'"([^"]+)"', names), SWITCHES)
+        self.assertEqual(self.files[CFG].splitlines().count(b"r_flashlightmuzzleflash 0"), 1)
+        self.assertEqual(self.files[CFG].splitlines().count(b"r_flashlight_attach_to_viewmodel 0"), 1)
+        self.assertNotIn(b"z_gun_vertical_punch", self.files[CFG])
 
     def test_binary_options_first_and_remaining_relative_order_unchanged(self):
         from c_binary_switches import SWITCHES, CONTROL
@@ -190,7 +202,7 @@ class WholePackageTests(unittest.TestCase):
         binary = [name for name in original if name in SWITCHES]
         other = [name for name in original if name not in binary]
         visual = sorted(nodes, key=lambda name: (nodes[name]["xpos"] == "r196", int(nodes[name]["ypos"])))
-        self.assertEqual(len(binary), 10)
+        self.assertEqual(len(binary), 17)
         self.assertEqual(visual, binary + other)
 
     def test_chat_only_changes_two_resources(self):

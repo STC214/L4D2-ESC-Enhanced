@@ -106,7 +106,9 @@ int main() {
         CloseHandle(thread);
         assert(writes == before_invalid); // foreign thread forwards native only
     }
-    assert(original_calls == 110 && writes == 30 && resets == 0);
+    constexpr int bindings = static_cast<int>(std::size(CheckboxBridge::Names));
+    static_assert(bindings == 17);
+    assert(original_calls == 11 * bindings && writes == 3 * bindings && resets == 0);
     // The GameUI template has four ConVarRef pairs. Exercise every valid slot
     // with distinct parents: a slot-0-only fake setter would hide routing bugs.
     for (active_slot = 0; active_slot < 4; ++active_slot) {
@@ -138,7 +140,7 @@ int main() {
         }
     }
     active_slot = 0;
-    assert(original_calls == 126 && writes == 38 && resets == 0);
+    assert(original_calls == 11 * bindings + 16 && writes == 3 * bindings + 8 && resets == 0);
     // A material-system setter can return before applying the render command.
     // Confirmation must wait, survive panel destruction and never re-submit.
     CvarPrefix delayed{};
@@ -199,6 +201,6 @@ int main() {
     assert(!CheckboxBridge::Install(reinterpret_cast<HMODULE>(image), Log));
     VirtualFree(image, 0, MEM_RELEASE);
     assert(!CheckboxBridge::Readable(nullptr, 1));
-    std::puts("PASS actual x86 hook/trampoline/unhook; all 10 checkbox bindings commit both ways, readback/reject/reset, no refresh writes, unrelated controls unchanged; four active slots isolated");
+    std::printf("PASS actual x86 hook/trampoline/unhook; all %d checkboxes commit both ways, readback/reject/reset, no refresh writes, unrelated controls unchanged; four active slots isolated\n", bindings);
     std::puts("PASS deferred render commit confirmation, no premature Reset, timeout without retries, rapid on/off cancellation, dead CVar pointer rejection");
 }

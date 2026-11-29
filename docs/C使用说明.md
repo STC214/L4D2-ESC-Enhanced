@@ -1,12 +1,12 @@
-# C 使用说明（便携版 v1.15.4／DLL 1.3.6）
+# C 使用说明（便携版 v1.15.5／DLL 1.3.8）
 
-> 手电进图默认光圈 114、射程 1350。配套 DLL 1.3.6 适配 Steam Build 26770911，含本地宽光圈掉光修复、勾选提交和延迟确认，见 [勾选与提交说明](C勾选与提交.md)。旧版 Release 附件保留，不应与本版混装。
+> 手电进图默认光圈 114、射程 1350。配套 DLL 1.3.8 适配 Steam Build 26770911，保留本地宽光圈掉光修复。旧版 Release 附件保留，不应与本版混装。
 
-适用于 `【00】C_ESC_LED_血条和速度_TUMTaRA.vpk` 和配套 `CSessionDefaults.dll` **1.3.6**。
+适用于 `【00】C_ESC_LED_血条和速度_TUMTaRA.vpk` 和配套 `CSessionDefaults.dll` **1.3.8**。
 
 ## 一、下载哪个文件
 
-进入 [v1.15.4 汇总发布页](https://github.com/STC214/L4D2-ESC-Enhanced/releases/tag/v1.15.4)，下载唯一的 **`L4D2_Tools_Portable_v1.15.4.zip`**。整包安装可双击根目录 `Deploy.cmd`；只安装 C 时手动取下面的两份文件，不需要运行喷漆工具。
+进入 [v1.15.5 汇总发布页](https://github.com/STC214/L4D2-ESC-Enhanced/releases/tag/v1.15.5)，下载唯一的 **`L4D2_Tools_Portable_v1.15.5.zip`**。整包安装可双击根目录 `Deploy.cmd`；只安装 C 时手动取下面的两份文件，不需要运行喷漆工具。
 
 | 便携包内路径 | 用途 |
 |---|---|
@@ -53,7 +53,7 @@ Left 4 Dead 2/
 
 1. 重新启动游戏并进入可游玩的地图，默认项会自动初始化，**不需要按 ESC，也不需要输入命令**。
 2. 按 **ESC** 打开全屏选项菜单。背景采用整屏约 **91% 不透明**黑色填充，游戏画面仅隐约透出。
-3. 使用菜单开关或滑条调整设置；当前菜单采用 0/1 控制的 10 项使用原生勾选框，连续数值仍用滑条。这描述的是菜单提供的模式，不宣称底层参数在所有引擎分支都只有两种合法值。修改后反复开关 ESC 不会重置。
+3. 使用菜单开关或滑条调整设置；当前有 17 个原生勾选框，连续数值和多档模式仍用滑条。开关文字常亮，前面的符号表示状态。修改后反复开关 ESC 不会重置。
    二值项集中排在前面，勾选/取消即提交；“地图全亮”可能到后续渲染帧才应用，组件会延迟确认，不会因为第一次读回旧值就立即反转勾选。
 4. 下一关、同图重载或重新连接房间/服务器后，天气、尸体、手电及两个禁用轮廓参数重新初始化一次；不是每次 ESC 初始化所有选项。
 
@@ -71,6 +71,9 @@ Left 4 Dead 2/
 | 光亮度 | 1 | 当前菜单最大值 |
 | 光射程 | 1350 | 仍可在菜单手动调节 |
 | 手电光圈 | **114** | `r_flashlightfov`，菜单范围 **50～200**，步进 1 |
+| 开枪抖屏 | 0／不勾选 | `z_gun_vertical_punch` |
+| 动态手电 | 0／不勾选 | `r_flashlight_attach_to_viewmodel`，手电是否跟随武器模型 |
+| 开枪闪光 | 0／不勾选 | `r_flashlightmuzzleflash`，不修改独立的枪口动态光 |
 
 这些值是初始化值，不是持续锁定。手电光圈不再使用“首次 ESC 设为 150”的旧逻辑，也不再以 53 作为连接默认值。
 
@@ -78,7 +81,7 @@ Left 4 Dead 2/
 
 ### 开关文字与手电整合
 
-勾选表示执行该项文字描述的效果：电视亮度模式、显示字幕、显示游戏提示、关闭角色轮廓、关闭远处物品轮廓、显示导演强度信息、地图全亮、导航网格编辑、覆盖地图雾参数、显示雾气。特别注意，两个“关闭轮廓”开关**不勾选才是不禁用轮廓**；不使用误导性的反向标签。服务器限制仍适用。
+勾选表示开启该项文字描述的效果。新增的 7 项勾选框是开枪抖屏、动态手电、开枪闪光、第三人称镜头碰撞、动态准星、网络图比例字体和显示网络图插值条。开枪抖屏、动态手电和开枪闪光每次进图只设 0 一次，手动值保持到下一张图。两个“关闭轮廓”开关**不勾选才是不禁用轮廓**；服务器复制参数仍可能被服务器覆盖。
 
 手电使用第二轮亮度：DXT5 贴图顶层 RGB 均值约 190，保留末端淡出抑制，不叠加第三轮的着色器 RGB ×2。配套 DLL 在受支持的本地单机／本机主机地图中自动补齐超出引擎单次容量的投影候选叶片，不需要缩小光圈或开启额外 ESC 开关。远程服务器、录像和未知引擎版本不启用这项修复；正常的距离、材质和阴影规则仍然适用。需要对比原有投影行为时，可加启动参数 `-c_no_flashlight_leaf_fix`，重启后仅关闭这项分区修复。
 
@@ -103,6 +106,9 @@ Left 4 Dead 2/
 DEFAULT_VERIFIED: r_flashlightfov requested=114 actual=114; flags unchanged
 DEFAULT_VERIFIED: r_flashlightconstant requested=1 actual=1; flags unchanged
 DEFAULT_VERIFIED: r_flashlightfar requested=1350 actual=1350; flags unchanged
+DEFAULT_VERIFIED: r_flashlightmuzzleflash requested=0 actual=0; flags unchanged
+DEFAULT_VERIFIED: r_flashlight_attach_to_viewmodel requested=0 actual=0; flags unchanged
+DEFAULT_VERIFIED: z_gun_vertical_punch requested=0 actual=0; flags unchanged
 ```
 
 天气和尸体项应有对应的 `requested=0 actual=0`。`READY` 只表示定时器已创建，`TIMER_ACTIVE` 表示回调已经触发，实际变量结果以 `DEFAULT_VERIFIED` 读回为准。
@@ -114,7 +120,7 @@ DEFAULT_VERIFIED: r_flashlightfar requested=1350 actual=1350; flags unchanged
 | 现象 | 优先检查 |
 |---|---|
 | 菜单正常，默认项没生效 | DLL 是否放对路径、L4N 是否已正常安装并加载、是否重启游戏 |
-| 勾选框可见但设置不生效 | 必须是配套 DLL 1.3.6；查看本次 `CHECKBOX_READY`、提交日志及 `CHECKBOX_DISABLED` 原因 |
+| 勾选框可见但设置不生效 | 必须是配套 DLL 1.3.8；查看本次 `CHECKBOX_READY`、提交日志及 `CHECKBOX_DISABLED` 原因 |
 | 地图全亮出现 PENDING | 等待后续渲染帧；PENDING 不是失败。TIMEOUT 表示未确认，不会持续重试或锁值 |
 | 还是首次 ESC 变成 150 | 是否仍加载旧 DLL；同时检查重复 C 和旧会话日志 |
 | 没有新增日志 | 检查加载器及 DLL 路径；确认查看的是实际游戏根目录 |
