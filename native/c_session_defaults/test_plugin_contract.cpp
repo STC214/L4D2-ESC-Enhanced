@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include "defaults_config.h"
 
 // Only test the public L4N ABI/export. Do not invoke launch or engine methods.
 class IL4NPluginV1 {
@@ -24,8 +25,9 @@ int wmain(int argc, wchar_t** argv) {
     assert(plugin && plugin == factory());
     assert(plugin->GetInterfaceVersion() == 1);
     assert(std::strcmp(plugin->GetName(), "C session defaults") == 0);
-    assert(std::strcmp(plugin->GetVersion(), "1.3.1") == 0);
+    assert(std::strcmp(plugin->GetVersion(), kHelperVersion) == 0);
     FreeLibrary(module);
-    std::puts("PASS real x86 DLL loaded; L4N v1 export/singleton/version 1.3.1; no game launch side effects");
+    std::printf("PASS real x86 DLL loaded; L4N v1 export/singleton/version %s; no game launch side effects\n",
+                kHelperVersion);
     return 0;
 }

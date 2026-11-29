@@ -1,12 +1,12 @@
-# C 使用说明（整包 1.3.2／DLL 1.3.1）
+# C 使用说明（便携版 v1.15.3／DLL 1.3.3）
 
-> 1.3.2 将左列原生菜单置顶，自定义菜单放在“退出到主菜单”下方，手电光圈默认值为 114。配套 DLL 沿用 1.3.1，包含勾选提交与延迟确认功能，见 [勾选与提交说明](C勾选与提交.md)；推荐安装完整 ZIP。旧版 Release 附件保留，不应与本版混装。
+> 手电光圈进图默认为 100。配套 DLL 1.3.3 适配 Steam Build 26770911，包含勾选提交与延迟确认功能，见 [勾选与提交说明](C勾选与提交.md)。旧版 Release 附件保留，不应与本版混装。
 
-适用于 `【00】C_ESC_LED_血条和速度_TUMTaRA.vpk` 和配套 `CSessionDefaults.dll` **1.3.1**。
+适用于 `【00】C_ESC_LED_血条和速度_TUMTaRA.vpk` 和配套 `CSessionDefaults.dll` **1.3.3**。
 
 ## 一、下载哪个文件
 
-进入 [v1.15.2 汇总发布页](https://github.com/STC214/L4D2-ESC-Enhanced/releases/tag/v1.15.2)，下载唯一的 **`L4D2_Tools_Portable_v1.15.2.zip`**。C 本体和 DLL 仍是本文的 1.3.2／1.3.1；不再单独提供 C 组件 ZIP。整包安装可双击根目录 `Deploy.cmd`；只安装 C 时手动取下面的两份文件，不需要运行喷漆工具。
+进入 [v1.15.3 汇总发布页](https://github.com/STC214/L4D2-ESC-Enhanced/releases/tag/v1.15.3)，下载唯一的 **`L4D2_Tools_Portable_v1.15.3.zip`**。整包安装可双击根目录 `Deploy.cmd`；只安装 C 时手动取下面的两份文件，不需要运行喷漆工具。
 
 | 便携包内路径 | 用途 |
 |---|---|
@@ -70,7 +70,7 @@ Left 4 Dead 2/
 | 关闭远处物品轮廓 | 0／不勾选 | `sv_disable_glow_faritems`，即不禁用远处物品轮廓 |
 | 光亮度 | 1 | 当前菜单最大值 |
 | 光射程 | 3000 | 当前菜单最大值 |
-| 手电光圈 | **114** | `r_flashlightfov`，菜单范围 **50～200**，步进 1 |
+| 手电光圈 | **100** | `r_flashlightfov`，菜单范围 **50～200**，步进 1 |
 
 这些值是初始化值，不是持续锁定。手电光圈不再使用“首次 ESC 设为 150”的旧逻辑，也不再以 53 作为连接默认值。
 
@@ -100,21 +100,21 @@ Left 4 Dead 2/
 进入地图后，在游戏根目录查看 `CSessionDefaults.log`。检查**本次启动对应的最新记录**，不要把旧会话中的 `FIRST_ESC` 日志当作新版行为。
 
 ```text
-DEFAULT_VERIFIED: r_flashlightfov requested=114 actual=114; flags unchanged
+DEFAULT_VERIFIED: r_flashlightfov requested=100 actual=100; flags unchanged
 DEFAULT_VERIFIED: r_flashlightconstant requested=1 actual=1; flags unchanged
 DEFAULT_VERIFIED: r_flashlightfar requested=3000 actual=3000; flags unchanged
 ```
 
 天气和尸体项应有对应的 `requested=0 actual=0`。`READY` 只表示定时器已创建，`TIMER_ACTIVE` 表示回调已经触发，实际变量结果以 `DEFAULT_VERIFIED` 读回为准。
 
-建议检查：进图为 114 → 手动改成 80 → 反复 ESC 仍为 80 → 下一关或同图重载恢复 114。游戏主菜单、加载画面和录像播放不应触发可游玩地图初始化。
+建议检查：进图为 100 → 手动改成 80 → 反复 ESC 仍为 80 → 下一关或同图重载恢复 100。游戏主菜单、加载画面和录像播放不应触发可游玩地图初始化。
 
 ## 六、常见问题
 
 | 现象 | 优先检查 |
 |---|---|
 | 菜单正常，默认项没生效 | DLL 是否放对路径、L4N 是否已正常安装并加载、是否重启游戏 |
-| 勾选框可见但设置不生效 | 必须是配套 DLL 1.3.1；查看本次 `CHECKBOX_READY`、提交日志及 `CHECKBOX_DISABLED` 原因 |
+| 勾选框可见但设置不生效 | 必须是配套 DLL 1.3.3；查看本次 `CHECKBOX_READY`、提交日志及 `CHECKBOX_DISABLED` 原因 |
 | 地图全亮出现 PENDING | 等待后续渲染帧；PENDING 不是失败。TIMEOUT 表示未确认，不会持续重试或锁值 |
 | 还是首次 ESC 变成 150 | 是否仍加载旧 DLL；同时检查重复 C 和旧会话日志 |
 | 没有新增日志 | 检查加载器及 DLL 路径；确认查看的是实际游戏根目录 |

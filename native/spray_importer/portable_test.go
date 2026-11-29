@@ -1,7 +1,9 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -22,13 +24,26 @@ func portablePayload(t *testing.T) string {
 		must(t, atomicWrite(filepath.Join(root, filepath.FromSlash(p)), data))
 	}
 	must(t, atomicWrite(filepath.Join(root, filepath.FromSlash(selectorDLLPath)), embeddedSelectorDLL))
-	for p, source := range map[string]string{
-		"left4dead2/addons/" + cProjectVPK:      "../../dist/" + cProjectVPK,
-		"bin/neko/plugins/CSessionDefaults.dll": "../../dist/c_session_helper/CSessionDefaults.dll",
-	} {
-		data, err := os.ReadFile(source)
+	paths := []string{"left4dead2/addons/" + cProjectVPK, "bin/neko/plugins/CSessionDefaults.dll"}
+	if payload := os.Getenv("CSP_PORTABLE_TEST_PAYLOAD"); payload != "" {
+		for _, p := range paths {
+			data, err := os.ReadFile(filepath.Join(payload, filepath.FromSlash(p)))
+			must(t, err)
+			must(t, atomicWrite(filepath.Join(root, filepath.FromSlash(p)), data))
+		}
+	} else {
+		// Without linker overrides, use the matching immutable v1.15.2 release.
+		release, err := zip.OpenReader("../../dist/release_v1.15.2/L4D2_Tools_Portable_v1.15.2.zip")
 		must(t, err)
-		must(t, atomicWrite(filepath.Join(root, filepath.FromSlash(p)), data))
+		defer release.Close()
+		for _, p := range paths {
+			f, err := release.Open("game/" + p)
+			must(t, err)
+			data, err := io.ReadAll(f)
+			must(t, err)
+			must(t, f.Close())
+			must(t, atomicWrite(filepath.Join(root, filepath.FromSlash(p)), data))
+		}
 	}
 	return root
 }

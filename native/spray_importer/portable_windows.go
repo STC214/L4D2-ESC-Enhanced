@@ -10,8 +10,11 @@ import (
 	"unsafe"
 )
 
-const portableCVPKHash = "8a4f8578a1385e6238de779f42921d25d8df97556d16e245cdc74da6586bb476"
-const portableCDLLHash = "d20fdaf5faefc335ac470e5a1416f4b53b4a8bf7f898c26472dad4b04724cef2"
+// The local refresh packager sets these immutable-at-runtime pins at link time.
+// Unversioned builds still use the original portable release pair.
+var portableCVPKHash = "8a4f8578a1385e6238de779f42921d25d8df97556d16e245cdc74da6586bb476"
+var portableCDLLHash = "d20fdaf5faefc335ac470e5a1416f4b53b4a8bf7f898c26472dad4b04724cef2"
+
 const portableBaseHash = "27cd1dbfdba0e9fbdb02c0340a3fc6fe89298315a1a6edc0020248868f37ec70"
 
 // The portable payload is the published numbered baseline, never the current

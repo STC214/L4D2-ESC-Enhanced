@@ -26,12 +26,16 @@ static_assert(sizeof(CommandPrefix) == 24, "Pinned x86 ConCommandBase ABI");
 static_assert(offsetof(CvarPrefix, parent) == 28 && offsetof(CvarPrefix, int_value) == 48,
               "Pinned x86 ConVar value prefix");
 
+inline constexpr int kIntegerSetterSlot = 1;
+inline constexpr int kConVarNameSlot = 4;
+
+// Explicit x86 slot order. Distinct names avoid MSVC reordering overloads.
 class LocalIConVar {
 public:
-    virtual void SetValue(const char*) = 0;
-    virtual void SetValue(float) = 0;
-    virtual void SetValue(int) = 0;
     virtual void SetColor(unsigned int) = 0;
+    virtual void SetInteger(int) = 0;
+    virtual void SetFloat(float) = 0;
+    virtual void SetString(const char*) = 0;
     virtual const char* GetName() const = 0;
     virtual const char* GetBaseName() const = 0;
     virtual bool IsFlagSet(int) const = 0;
@@ -50,7 +54,7 @@ inline bool SetCheckedLocalInt(CvarPrefix* var, const char* name, int value, boo
     const char* actual = iface->GetName();
     if (!actual || std::strcmp(actual, name)) return false;
     const int flags = var->base.flags, parent_flags = var->parent->base.flags;
-    iface->SetValue(value);
+    iface->SetInteger(value);
     return var->parent->int_value == value && var->base.flags == flags &&
            var->parent->base.flags == parent_flags;
 }

@@ -1,5 +1,6 @@
 #include "local_cvars.h"
 #include "session_state.h"
+#include "defaults_config.h"
 #include <cassert>
 #include <cstdio>
 #include <initializer_list>
@@ -23,10 +24,10 @@ public:
     int string_length = 0;
     float float_value = 1;
     int int_value = 1;
-    void SetValue(const char*) override {}
-    void SetValue(float) override {}
-    void SetValue(int value) override { int_value = value; }
-    void SetColor(unsigned int) override {}
+    void SetColor(unsigned int) override { assert(false && "integer must not dispatch to color"); }
+    void SetInteger(int value) override { int_value = value; }
+    void SetFloat(float) override { assert(false && "integer must not dispatch to float"); }
+    void SetString(const char*) override { assert(false && "integer must not dispatch to string"); }
     const char* GetName() const override { return name; }
     const char* GetBaseName() const override { return name; }
     bool IsFlagSet(int flag) const override { return (flags & flag) != 0; }
@@ -37,6 +38,12 @@ int main() {
     Fake fog;
     auto raw = reinterpret_cast<CvarPrefix*>(&fog);
     assert(raw->int_value == 1 && raw->parent == raw);
+    auto iface = static_cast<LocalIConVar*>(&fog);
+    auto table = *reinterpret_cast<void***>(iface);
+    reinterpret_cast<void(__thiscall*)(void*, int)>(table[kIntegerSetterSlot])(iface, 17);
+    assert(fog.int_value == 17);
+    assert(std::strcmp(reinterpret_cast<const char*(__thiscall*)(void*)>(table[kConVarNameSlot])(iface),
+                       fog.name) == 0);
     assert(SetCheckedLocalInt(raw, "fog_enable", 0));
     assert(fog.int_value == 0 && fog.flags == (1 << 14));
     assert(!SetCheckedLocalInt(raw, "different_name", 1));
@@ -57,7 +64,7 @@ int main() {
         FirstEscState outline_map;
         assert(outline_map.Update(true, true, 1, 0, "map1", true));
         assert(SetCheckedLocalInt(object, name, 0, true));
-        outline.SetValue(1);
+        outline.SetInteger(1);
         for (int tick = 1; tick <= 100; ++tick) {
             if (outline_map.Update(true, true, 1, static_cast<float>(tick), "map1", true))
                 SetCheckedLocalInt(object, name, 0, true);
@@ -83,7 +90,7 @@ int main() {
     auto reach_raw = reinterpret_cast<CvarPrefix*>(&reach);
     assert(once_per_map.Update(true, true, 1, 0, "map1", true));
     assert(SetCheckedLocalInt(reach_raw, reach.name, 3000));
-    reach.SetValue(1200); // User adjustment after initial defaults.
+    reach.SetInteger(1200); // User adjustment after initial defaults.
     for (int tick = 1; tick <= 100; ++tick) {
         if (once_per_map.Update(true, true, 1, static_cast<float>(tick), "map1", true))
             SetCheckedLocalInt(reach_raw, reach.name, 3000);
@@ -99,28 +106,29 @@ int main() {
     auto cone_raw = reinterpret_cast<CvarPrefix*>(&cone);
     assert(!fov_per_map.Update(true, false, 1, 0, "map1", true));
     assert(fov_per_map.Update(true, true, 1, 1, "map1", true));
-    assert(SetCheckedLocalInt(cone_raw, cone.name, 114));
-    assert(cone.int_value == 114); // No ESC event required for map defaults.
-    cone.SetValue(80);
+    assert(SetCheckedLocalInt(cone_raw, cone.name, kDefaultFlashlightFov));
+    assert(cone.int_value == kDefaultFlashlightFov); // No ESC event required for map defaults.
+    cone.SetInteger(80);
     for (int tick = 2; tick <= 101; ++tick) {
         if (fov_per_map.Update(true, true, 1, static_cast<float>(tick), "map1", true))
-            SetCheckedLocalInt(cone_raw, cone.name, 114);
+            SetCheckedLocalInt(cone_raw, cone.name, kDefaultFlashlightFov);
     }
     assert(cone.int_value == 80);
     assert(fov_per_map.Update(true, true, 1, 102, "map2", true));
-    assert(SetCheckedLocalInt(cone_raw, cone.name, 114));
-    assert(cone.int_value == 114);
-    cone.SetValue(80);
+    assert(SetCheckedLocalInt(cone_raw, cone.name, kDefaultFlashlightFov));
+    assert(cone.int_value == kDefaultFlashlightFov);
+    cone.SetInteger(80);
     assert(!fov_per_map.Update(true, true, 0, -1, "", true));
     assert(!fov_per_map.Update(true, true, 1, 103, "map2", true));
     assert(cone.int_value == 80); // Active metadata gap is not a map reload.
     assert(!fov_per_map.Update(true, false, 0, -1, "", true));
     assert(fov_per_map.Update(true, true, 1, 104, "map2", true));
-    assert(SetCheckedLocalInt(cone_raw, cone.name, 114));
-    assert(cone.int_value == 114);
+    assert(SetCheckedLocalInt(cone_raw, cone.name, kDefaultFlashlightFov));
+    assert(cone.int_value == kDefaultFlashlightFov);
     assert(!fov_per_map.Update(true, true, 1, 105, "map2", true));
     std::puts("PASS inactive/null-channel reload resets same map once; active metadata gap preserves manual value");
-    std::puts("PASS map entry FOV 114 without ESC; manual 80 preserved for 100 ticks; next map resets 114");
+    std::printf("PASS map entry FOV %d without ESC; manual 80 preserved for 100 ticks; next map resets %d\n",
+                kDefaultFlashlightFov, kDefaultFlashlightFov);
     std::puts("PASS pinned x86 ConVar prefix, named local setter/readback, unchanged flags, replicated/name/null rejection");
     return 0;
 }

@@ -12,6 +12,8 @@
 #include "session_state.h"
 #include "local_cvars.h"
 #include "checkbox_bridge.h"
+#include "game_profiles.h"
+#include "defaults_config.h"
 
 // Deliberately version 1, matching the already installed Evolved core contract.
 class IL4NPluginV1 {
@@ -19,7 +21,7 @@ public:
     virtual ~IL4NPluginV1() = default;
     virtual unsigned int GetInterfaceVersion() { return 1; }
     virtual const char* GetName() { return "C session defaults"; }
-    virtual const char* GetVersion() { return "1.3.1"; }
+    virtual const char* GetVersion() { return kHelperVersion; }
     virtual void OnModuleLoaded(const char*, std::uintptr_t) {}
     virtual void OnGameLaunch() {}
     virtual void OnD3DCreated(void*) {}
@@ -39,7 +41,7 @@ static bool timer_observed = false;
 static std::atomic<bool> bootstrap_started{false};
 static std::atomic<bool> timer_ready{false};
 static std::atomic<HHOOK> bootstrap_hook{nullptr};
-static bool engine_identity_checked = false;
+static const GameProfile* game_profile = nullptr;
 static bool checkbox_disabled = false;
 
 static void CALLBACK Timer(HWND, UINT, UINT_PTR, DWORD);
@@ -127,13 +129,18 @@ static bool EnsureEngine() {
     // L4N can call OnGameLaunch before engine.dll is loaded. Absence means
     // WAIT, not an unreviewed binary. All engine calls stay on the window thread.
     if (!engine) return false;
-    if (!engine_identity_checked) {
-        if (!ModuleIdentityMatches(engine, "8a6d468059394bf4cfce32f11dcba12ef45de88da1373084d5a2916d0bf7ba86")) {
+    if (!game_profile) {
+        for (const auto& profile : kGameProfiles) {
+            if (ModuleIdentityMatches(engine, profile.engine_sha256)) {
+                game_profile = &profile;
+                break;
+            }
+        }
+        if (!game_profile) {
             disabled = true;
             Log("DISABLED: loaded engine hash verification failed; no ABI fallback");
             return false;
         }
-        engine_identity_checked = true;
         Log("ENGINE_VERIFIED: loaded engine matches pinned SHA256");
     }
     using Factory = void*(__cdecl*)(const char*, int*);
@@ -158,7 +165,7 @@ static bool EnsureLocalCvars() {
     if (!library || !client) return false;
     if (!cvar_identity_checked) {
         if (!ModuleIdentityMatches(library, "37d0c98ddfe7fa199d741dfc24526eb435f71f66d2d0e3d0500c4c1be33cb6c5") ||
-            !ModuleIdentityMatches(client, "c0a8e1e88f7312db11bcfd4b0ec574d224a34b2d9a615d6088b28335eeb4af1f")) {
+            !game_profile || !ModuleIdentityMatches(client, game_profile->client_sha256)) {
             cvar_disabled = true;
             Log("DEFAULTS_DISABLED: unreviewed client/vstdlib; no local-CVar ABI fallback");
             return false;
@@ -195,7 +202,7 @@ static bool SetLocalInteger(const char* name, int value, bool outline_default = 
     }
     auto iface = reinterpret_cast<char*>(var) + sizeof(CommandPrefix);
     auto table = *reinterpret_cast<void***>(iface);
-    for (int slot : {2, 4}) { // IConVar::SetValue(int), GetName.
+    for (int slot : {kIntegerSetterSlot, kConVarNameSlot}) {
         HMODULE owner = nullptr;
         if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                                reinterpret_cast<LPCWSTR>(table[slot]), &owner) ||
@@ -276,7 +283,7 @@ static void Poll() {
                                  "fog_enable", "cl_ragdoll_maxcount"}) SetLocalInteger(name, 0);
         SetLocalInteger("r_flashlightconstant", 1);
         SetLocalInteger("r_flashlightfar", 3000);
-        SetLocalInteger("r_flashlightfov", 114);
+        SetLocalInteger("r_flashlightfov", kDefaultFlashlightFov);
         SetLocalInteger("sv_disable_glow_survivors", 0, true);
         SetLocalInteger("sv_disable_glow_faritems", 0, true);
         Log("OUTLINE_DEFAULTS: attempted zero once; server replication may override, no flag changes");
