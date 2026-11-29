@@ -158,3 +158,32 @@ func TestPortableAddonEnableCPreservation(t *testing.T) {
 		}
 	}
 }
+
+func TestSelectorNameMigrationWithLegacyCodePage(t *testing.T) {
+	gbk, err := legacyAddonName(vpkName)
+	must(t, err)
+	for _, sample := range []struct {
+		key, comment string
+	}{{vpkName, "preserve utf8"}, {gbk, gbk}} {
+		raw := []byte("AddonList {\r\n// " + sample.comment + "\r\n\"" + legacyVPKName + "\" \"1\"\r\n}")
+		result, err := patchProjectAddonEntries(raw, false, true, true)
+		must(t, err)
+		for _, want := range []string{"// " + sample.comment + "\r\n", "\"" + legacyVPKName + "\" \"0\"",
+			"\"" + sample.key + "\"\t\"1\""} {
+			if !bytes.Contains(result, []byte(want)) {
+				t.Fatal("missing migration entry", want)
+			}
+		}
+		repeat, err := patchProjectAddonEntries(result, false, true, true)
+		must(t, err)
+		if !bytes.Equal(repeat, result) {
+			t.Fatal("migration not idempotent")
+		}
+		clean, err := patchProjectAddons(result, true)
+		must(t, err)
+		if bytes.Contains(clean, []byte("\""+legacyVPKName+"\"")) ||
+			bytes.Contains(clean, []byte("\""+sample.key+"\"")) {
+			t.Fatal("cleanup retained a selector entry")
+		}
+	}
+}

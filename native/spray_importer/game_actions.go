@@ -44,7 +44,7 @@ type gamePlan struct {
 
 func projectGamePaths() []string {
 	paths := append([]string{}, expectedPaths()...)
-	return append(paths, selectorDLLPath, "left4dead2/addons/"+cProjectVPK, "bin/neko/plugins/CSessionDefaults.dll", "left4dead2/addons/"+diagnosticVPK, addonListPath)
+	return append(paths, selectorDLLPath, cVPKPath, cDLLPath, legacySelectorVPKPath, "left4dead2/addons/"+diagnosticVPK, addonListPath)
 }
 func allowedGameActionPath(path string, kind string) bool {
 	for _, p := range projectGamePaths() {
@@ -308,7 +308,7 @@ func (a *App) PlanOneClickDeploy(payload string, skipProcessCheck bool) (*gamePl
 	if !addon.Exists {
 		addon = actionFile([]byte("\"AddonList\"\n{\n}\n"))
 	}
-	patched, err := patchProjectAddons(addon.Data, false, true)
+	patched, err := a.patchBundleAddons(addon.Data)
 	if err != nil {
 		return nil, err
 	}
@@ -319,6 +319,21 @@ func (a *App) PlanOneClickDeploy(payload string, skipProcessCheck bool) (*gamePl
 	}
 	plan.StateHash = meta.StateHash
 	return plan, nil
+}
+
+func (a *App) patchBundleAddons(raw []byte) ([]byte, error) {
+	path, err := safePath(a.Game, legacySelectorVPKPath)
+	if err != nil {
+		return nil, err
+	}
+	stat, err := os.Stat(path)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	if stat != nil && !stat.Mode().IsRegular() {
+		return nil, errors.New("旧选择器路径不是普通 VPK 文件")
+	}
+	return patchProjectAddonEntries(raw, false, true, stat != nil)
 }
 
 func (a *App) saveGameAction(ref gameActionRef) error {

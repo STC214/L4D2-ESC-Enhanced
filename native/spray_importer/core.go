@@ -25,7 +25,9 @@ import (
 //go:embed assets/selector.vpk
 var embeddedVPK []byte
 
-const vpkName = "CSP_Numbered_Selector_TEST.vpk"
+const vpkName = "【00】CSP_Numbered_Selector.vpk"
+const legacyVPKName = "CSP_Numbered_Selector_TEST.vpk"
+const legacySelectorVPKPath = "left4dead2/addons/" + legacyVPKName
 const prefix = "materials/vgui/logos/csp_test/"
 const defaultGame = `E:\SteamLibrary\steamapps\common\Left 4 Dead 2`
 
@@ -564,6 +566,9 @@ func (a *App) Deploy(skipProcessCheck bool) (string, error) {
 		}
 		before[p], e = os.ReadFile(target)
 		if e != nil {
+			if os.IsNotExist(e) && p == "left4dead2/addons/"+vpkName {
+				return "", errors.New("请先用「一键部署 ESC＋喷漆…」安装或迁移喷漆选择器")
+			}
 			return "", fmt.Errorf("请先安装基础选择器及 MOD 路径素材：%s", p)
 		}
 	}
@@ -647,8 +652,12 @@ func (a *App) Rollback(skipProcessCheck bool) error {
 	if !strings.EqualFold(filepath.Clean(journal.Game), filepath.Clean(a.Game)) || len(journal.Files) != 81 {
 		return errors.New("回退事务不属于当前游戏目录")
 	}
+	paths := expectedPaths()
+	if _, hasLegacy := journal.Files[legacySelectorVPKPath]; hasLegacy {
+		paths[0] = legacySelectorVPKPath
+	}
 	data := map[string][]byte{}
-	for _, p := range expectedPaths() {
+	for _, p := range paths {
 		row, ok := journal.Files[p]
 		if !ok {
 			return errors.New("回退清单缺少文件")
@@ -674,7 +683,7 @@ func (a *App) Rollback(skipProcessCheck bool) error {
 	if e = saveJSON(filepath.Join(tx, "transaction.json"), journal); e != nil {
 		return e
 	}
-	for _, p := range expectedPaths() {
+	for _, p := range paths {
 		if e = atomicWrite(filepath.Join(a.Game, filepath.FromSlash(p)), data[p]); e != nil {
 			return e
 		}

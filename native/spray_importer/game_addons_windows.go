@@ -125,10 +125,14 @@ func legacyAddonName(name string) (string, error) {
 	return string(out), nil
 }
 
-// Install enables only the selector (and disables its diagnostic-only pack).
-// Cleanup removes only the three exact project entries; unrelated bytes survive.
+// Install enables the current selector, disabling the legacy and diagnostic copies.
+// Cleanup removes only exact project entries; unrelated bytes survive.
 func patchProjectAddons(raw []byte, cleanup bool, installC ...bool) ([]byte, error) {
 	enableC := len(installC) == 1 && installC[0] && !cleanup
+	return patchProjectAddonEntries(raw, cleanup, enableC, false)
+}
+
+func patchProjectAddonEntries(raw []byte, cleanup, enableC, legacyInstalled bool) ([]byte, error) {
 	tokens, err := addonTokens(raw)
 	if err != nil {
 		return nil, err
@@ -144,14 +148,18 @@ func patchProjectAddons(raw []byte, cleanup bool, installC ...bool) ([]byte, err
 	seen := map[string]bool{}
 	projectSeen := map[string]bool{}
 	names := map[string]string{}
-	for _, name := range []string{vpkName, cProjectVPK, diagnosticVPK} {
+	for _, name := range []string{vpkName, cProjectVPK, diagnosticVPK, legacyVPKName} {
 		names[addonKey(name)] = name
 	}
-	legacy, err := legacyAddonName(cProjectVPK)
-	if err != nil {
-		return nil, err
+	legacyNames := map[string]string{}
+	for _, name := range []string{cProjectVPK, vpkName} {
+		encoded, err := legacyAddonName(name)
+		if err != nil {
+			return nil, err
+		}
+		names[addonKey(encoded)] = name
+		legacyNames[name] = encoded
 	}
-	names[addonKey(legacy)] = cProjectVPK
 	found := false
 	foundDiagnostic := false
 	for i := 2; i < len(tokens)-1; i += 2 {
@@ -179,41 +187,38 @@ func patchProjectAddons(raw []byte, cleanup bool, installC ...bool) ([]byte, err
 		}
 		if cleanup {
 			edits = append(edits, edit{tokens[i].start, tokens[i+1].end, nil})
-		} else if name == vpkName || name == diagnosticVPK || enableC && name == cProjectVPK {
+		} else if name == vpkName || name == diagnosticVPK || name == legacyVPKName || enableC && name == cProjectVPK {
 			state := []byte("\"1\"")
-			if name == diagnosticVPK {
+			if name == diagnosticVPK || name == legacyVPKName {
 				state = []byte("\"0\"")
 			}
 			edits = append(edits, edit{tokens[i+1].start, tokens[i+1].end, state})
 		}
 	}
-	if !cleanup && !found {
+	if !cleanup {
 		newline := "\n"
 		if bytes.Contains(raw, []byte("\r\n")) {
 			newline = "\r\n"
 		}
 		at := tokens[len(tokens)-1].start
-		edits = append(edits, edit{at, at, []byte("\t\"" + vpkName + "\"\t\"1\"" + newline)})
-	}
-	if !cleanup && !foundDiagnostic {
-		newline := "\n"
-		if bytes.Contains(raw, []byte("\r\n")) {
-			newline = "\r\n"
+		insert := func(name, value string) {
+			if encoded, ok := legacyNames[name]; ok && !utf8.Valid(raw) {
+				name = encoded
+			}
+			edits = append(edits, edit{at, at, []byte("\t\"" + name + "\"\t\"" + value + "\"" + newline)})
 		}
-		at := tokens[len(tokens)-1].start
-		edits = append(edits, edit{at, at, []byte("\t\"" + diagnosticVPK + "\"\t\"0\"" + newline)})
-	}
-	if enableC && !projectSeen[cProjectVPK] {
-		name := cProjectVPK
-		if !utf8.Valid(raw) {
-			name = legacy
+		if !found {
+			insert(vpkName, "1")
 		}
-		newline := "\n"
-		if bytes.Contains(raw, []byte("\r\n")) {
-			newline = "\r\n"
+		if !foundDiagnostic {
+			insert(diagnosticVPK, "0")
 		}
-		at := tokens[len(tokens)-1].start
-		edits = append(edits, edit{at, at, []byte("\t\"" + name + "\"\t\"1\"" + newline)})
+		if legacyInstalled && !projectSeen[legacyVPKName] {
+			insert(legacyVPKName, "0")
+		}
+		if enableC && !projectSeen[cProjectVPK] {
+			insert(cProjectVPK, "1")
+		}
 	}
 	result := append([]byte{}, raw...)
 	for i := len(edits) - 1; i >= 0; i-- {

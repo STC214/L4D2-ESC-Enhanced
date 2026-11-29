@@ -12,7 +12,7 @@ import urllib.parse
 import zipfile
 
 from c_session_release import copy_verified, save
-from package_portable_deploy import BASE, BASE_SHA, OUT, TAG, WORK
+from package_portable_deploy import BASE, BASE_SHA, NEW_SELECTOR, OLD_SELECTOR, OUT, TAG, WORK, check_rename
 from package_portable_refresh import EXE, ROOT, binary, open_bundle, sha
 from publish_github_release import API, REPO, Github, git
 
@@ -55,15 +55,14 @@ def raw_bundle(path):
 
 def verify():
     proof = json.loads((WORK / 'verification.json').read_text(encoding='utf-8'))
-    assert proof['status'] == 'PASS' and proof['game_payload_unchanged']
+    assert proof['status'] == 'PASS' and proof['selector_rename'] == {OLD_SELECTOR: NEW_SELECTOR}
     assert sha(BASE.read_bytes()) == BASE_SHA and sha(OUT.read_bytes()) == proof['new_zip_sha256']
     assert all(row['exit_status'] == 0 for row in proof['commands'])
     assert any('TestIntegratedApplyPreservesEditImmediatelyBeforeWrite' in row['stdout']
                and 'TestIntegratedPlanRejectsStaleAddonSnapshot' in row['stdout'] for row in proof['commands'])
     old, new = raw_bundle(BASE), raw_bundle(OUT)
-    assert old.keys() <= new.keys() and old[EXE] != new[EXE]
-    assert all(old[k] == new[k] for k in old if k.startswith('game/'))
-    assert sum(k.startswith('game/') for k in new) == 84
+    assert old.keys() - new.keys() == {OLD_SELECTOR} and old[EXE] != new[EXE]
+    check_rename(old, new)
     return proof, old, new
 
 
@@ -79,9 +78,10 @@ def snapshot(path):
 
 
 def stage(old, new):
-    changed = sorted(k for k in new if old.get(k) != new[k])
+    changed = sorted(k for k in old.keys() | new.keys() if old.get(k) != new.get(k))
     for key in changed:
-        binary(STAGED / key, new[key])
+        if key in new:
+            binary(STAGED / key, new[key])
         if key in old:
             backup = BACKUP / key
             if not backup.exists():
@@ -93,7 +93,7 @@ def stage(old, new):
 def transition(root, old, new, changed, reverse=False, production=False):
     before, after = (new, old) if reverse else (old, new)
     source, recovery = (BACKUP, STAGED) if reverse else (STAGED, BACKUP)
-    paths = {k: target(root, k) for k in new}
+    paths = {k: target(root, k) for k in old.keys() | new.keys()}
     directory = (root / 'CSP_Spray_Data')
     data_identity = (directory.stat().st_dev, directory.stat().st_ino) if directory.is_dir() else None
     digest = lambda files, k: sha(files[k]) if k in files else None
@@ -142,9 +142,7 @@ def transition(root, old, new, changed, reverse=False, production=False):
     return applied
 
 
-def deploy(reverse=False):
-    _, old, new = verify()
-    changed = stage(old, new)
+def verify_promotion_fixture(old, new, changed):
     with tempfile.TemporaryDirectory(dir=WORK, prefix='promotion-check-') as folder:
         fixture = Path(folder)
         for p, data in old.items():
@@ -155,6 +153,12 @@ def deploy(reverse=False):
         assert not transition(fixture, old, new, changed)
         assert transition(fixture, old, new, changed, reverse=True)
         assert private.read_bytes() == b'keep user state'
+
+
+def deploy(reverse=False):
+    _, old, new = verify()
+    changed = stage(old, new)
+    verify_promotion_fixture(old, new, changed)
     for key in changed:
         print('TARGET', target(PROD, key))
     applied = transition(PROD, old, new, changed, reverse=reverse, production=True)
@@ -166,10 +170,8 @@ def deploy(reverse=False):
 
 
 def publish():
-    proof, _, new = verify()
-    deployed = json.loads((WORK / 'production.json').read_text(encoding='utf-8'))
-    assert deployed['status'] == 'PASS' and deployed['exe_sha256'] == sha(new[EXE])
-    assert all(snapshot(target(PROD, k)) == sha(v) for k, v in new.items())
+    proof, old, new = verify()
+    verify_promotion_fixture(old, new, stage(old, new))
     assert not git('status', '--porcelain')
     commit = git('rev-parse', 'HEAD')
     assert git('rev-parse', TAG + '^{commit}') == commit
@@ -188,7 +190,7 @@ def publish():
     if release is None:
         release = api.request(API + '/releases', 'POST', {
             'tag_name': TAG, 'target_commitish': commit, 'draft': True, 'prerelease': False,
-            'name': f'{TAG} — 区分两种部署',
+            'name': f'{TAG} — 喷漆选择器正式文件名',
             'body': (ROOT / f'docs/releases/{TAG}.md').read_text(encoding='utf-8')})
     endpoint = API + '/releases/' + str(release['id'])
     if release['draft'] and not release['assets']:

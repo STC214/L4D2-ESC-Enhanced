@@ -18,6 +18,7 @@ class PortablePromotionTests(unittest.TestCase):
         self.old = {deployment.EXE: b'old exe', 'docs/manual.md': b'old manual', 'game/file.vpk': b'payload'}
         self.new = self.old | {deployment.EXE: b'new exe', 'docs/manual.md': b'new manual',
                                'evidence/review.json': b'new proof'}
+        self.new['game/renamed.vpk'] = self.new.pop('game/file.vpk')
         for key, value in self.old.items():
             deployment.binary(self.prod / key, value)
         self.private = self.prod / 'CSP_Spray_Data/slots.json'

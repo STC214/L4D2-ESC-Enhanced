@@ -1,4 +1,4 @@
-# C 使用说明（便携版 v1.15.6／DLL 1.3.8）
+# C 使用说明（便携版 v1.15.7／DLL 1.3.8）
 
 > 手电进图默认光圈 114、射程 1350。配套 DLL 1.3.8 适配 Steam Build 26770911，保留本地宽光圈掉光修复。旧版 Release 附件保留，不应与本版混装。
 
@@ -6,7 +6,7 @@
 
 ## 一、下载哪个文件
 
-进入 [v1.15.6 汇总发布页](https://github.com/STC214/L4D2-ESC-Enhanced/releases/tag/v1.15.6)，下载唯一的 **`L4D2_Tools_Portable_v1.15.6.zip`**。`Deploy.cmd` 会部署 C 和原始编号喷漆；要部署 C 和当前槽位喷漆，请用 EXE 的「一键部署 ESC＋喷漆…」。只安装 C 时手动取下面的两份文件。
+进入 [v1.15.7 汇总发布页](https://github.com/STC214/L4D2-ESC-Enhanced/releases/tag/v1.15.7)，下载唯一的 **`L4D2_Tools_Portable_v1.15.7.zip`**。`Deploy.cmd` 会部署 C 和原始编号喷漆；要部署 C 和当前槽位喷漆，请用 EXE 的「一键部署 ESC＋喷漆…」。只安装 C 时手动取下面的两份文件。
 
 | 便携包内路径 | 用途 |
 |---|---|

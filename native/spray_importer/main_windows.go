@@ -889,6 +889,11 @@ func runSmoke() {
 	sprayOnlyCaption, fullDeployCaption := windowText(buttons[4]), windowText(buttons[8])
 	deployLabelsOK := call("GetDlgItem", window, 103) == buttons[4] &&
 		sprayOnlyCaption == sprayOnlyButtonText && fullDeployCaption == fullDeployButtonText
+	fullDeploy := call("GetDlgItem", window, fullDeployButtonID)
+	send(fullDeploy, 0x0200, 0, 1|1<<16) // WM_MOUSEMOVE at client point (1,1)
+	entered := fullDeployHovered
+	send(fullDeploy, 0x02a3, 0, 0) // WM_MOUSELEAVE
+	hoverRouteOK := entered && !fullDeployHovered
 	if !styled {
 		good = false
 	}
@@ -905,7 +910,11 @@ func runSmoke() {
 		status = "FAIL"
 		smokeError = "native deploy button captions"
 	}
-	if e := saveJSON(smokeReport, map[string]any{"status": status, "runtime": "native Win32 window/message loop/GDI preview", "slots": 40, "action_buttons": len(buttons), "reset_button_present": resetPresent, "progress_control_observed": progressObserved, "game_path_saved_and_restored": gamePathRestored, "minimum_frames": app.Settings.MinimumAnimationFrames, "controls_fit": good, "client_width": client.Right, "client_height": client.Bottom, "python_used": false, "async_worker_completed": smokeWorkerDone, "embedded_icons_loaded": iconsOK, "studio_theme_painted": styled, "animation_timer_completed": smokeAnimationTick, "preview_only_paints": previewFramePaints, "window_title": caption, "window_title_verified": titleOK, "portable_release_version": portableReleaseVersion, "studio_version": sprayStudioVersion, "spray_only_button": sprayOnlyCaption, "full_deploy_button": fullDeployCaption, "deploy_plan_completion_routed": smokeDeployRouted}); e != nil {
+	if !hoverRouteOK {
+		status = "FAIL"
+		smokeError = "native full deploy hover states"
+	}
+	if e := saveJSON(smokeReport, map[string]any{"status": status, "runtime": "native Win32 window/message loop/GDI preview", "slots": 40, "action_buttons": len(buttons), "reset_button_present": resetPresent, "progress_control_observed": progressObserved, "game_path_saved_and_restored": gamePathRestored, "minimum_frames": app.Settings.MinimumAnimationFrames, "controls_fit": good, "client_width": client.Right, "client_height": client.Bottom, "python_used": false, "async_worker_completed": smokeWorkerDone, "embedded_icons_loaded": iconsOK, "studio_theme_painted": styled, "animation_timer_completed": smokeAnimationTick, "preview_only_paints": previewFramePaints, "window_title": caption, "window_title_verified": titleOK, "portable_release_version": portableReleaseVersion, "studio_version": sprayStudioVersion, "spray_only_button": sprayOnlyCaption, "full_deploy_button": fullDeployCaption, "deploy_plan_completion_routed": smokeDeployRouted, "full_deploy_button_hover_verified": hoverRouteOK}); e != nil {
 		smokeError = e.Error()
 	}
 }
@@ -980,9 +989,11 @@ func runWindow() error {
 	for i, item := range []struct {
 		ID    int
 		Title string
-	}{{107, "导入 VPK（最多2个）…"}, {106, "整目录导入并排序…"}, {101, "单张导入到当前槽位…"}, {102, "构建部署包"}, {103, sprayOnlyButtonText}, {104, "回退最近操作"}, {105, "打开数据目录"}, {108, "恢复全部默认槽位…"}, {109, fullDeployButtonText}, {113, "清理游戏内本项目产物…"}} {
+	}{{107, "导入 VPK（最多2个）…"}, {106, "整目录导入并排序…"}, {101, "单张导入到当前槽位…"}, {102, "构建部署包"}, {103, sprayOnlyButtonText}, {104, "回退最近操作"}, {105, "打开数据目录"}, {108, "恢复全部默认槽位…"}, {fullDeployButtonID, fullDeployButtonText}, {113, "清理游戏内本项目产物…"}} {
 		buttons[i] = widget("BUTTON", item.Title, 0x0001000b, item.ID)
 	}
+	// The normal/pressed colours still work if desktop hover tracking is unavailable.
+	watchFullDeployButton(call("GetDlgItem", window, fullDeployButtonID))
 	send(labels[0], 0x30, titleFont, 1)
 	for _, h := range []uintptr{labels[2], labels[5]} {
 		send(h, 0x30, captionFont, 1)

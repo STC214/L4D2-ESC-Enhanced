@@ -10,7 +10,7 @@ import (
 	"unsafe"
 )
 
-// Canonical v1.15.5 pair. Release tooling independently verifies the payload
+// Canonical C pair. Release tooling independently verifies the payload
 // and supplies the same immutable-at-runtime hashes when linking the ZIP EXE.
 var portableCVPKHash = "d275fb52593f80aad384970df5755b582043540f3c71ca9a563184cb4e281a0a"
 var portableCDLLHash = "bc80522ca4b24a740073244905c97afdebeb04b877be3ce7bc24e7411593836f"
@@ -97,7 +97,7 @@ func (a *App) PlanPortableInstall(payload string, skipProcessCheck bool) (*gameP
 	if !addon.Exists {
 		addon = actionFile([]byte("\"AddonList\"\n{\n}\n"))
 	}
-	patched, err := patchProjectAddons(addon.Data, false, true)
+	patched, err := a.patchBundleAddons(addon.Data)
 	if err != nil {
 		return nil, err
 	}

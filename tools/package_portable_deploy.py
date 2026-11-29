@@ -1,4 +1,4 @@
-"""Build and verify the v1.15.6 portable installer/UI update without changing game assets."""
+"""Build the v1.15.7 portable selector-rename and UI update."""
 
 import json
 import os
@@ -9,19 +9,32 @@ from c_session_release import save
 from package_portable_refresh import DLL, EXE, ROOT, VPK, binary, open_bundle, run, sha, sums
 from release_all_v140 import archive
 
-TAG = 'v1.15.6'
-BASE = ROOT / 'dist/release_v1.15.5/L4D2_Tools_Portable_v1.15.5.zip'
-BASE_SHA = '39ec0a2df43991924fd1e2fcb83c017cc8c2e7fd5be505949915f15d262f9b3f'
+TAG = 'v1.15.7'
+BASE = ROOT / 'dist/release_v1.15.6/L4D2_Tools_Portable_v1.15.6.zip'
+BASE_SHA = '383e0807d02d91dc2aedaba2f739ebcaac6bfeafad2ce2bfb475d2248447df2d'
 WORK = ROOT / 'reports' / ('release_' + TAG)
 OUT = ROOT / 'dist' / ('release_' + TAG) / f'L4D2_Tools_Portable_{TAG}.zip'
 TITLE = 'CSP Spray Studio · 便携版 ' + TAG
 CAPTIONS = {'spray_only_button': '仅更新喷漆…', 'full_deploy_button': '一键部署 ESC＋喷漆…'}
+OLD_SELECTOR = 'game/left4dead2/addons/CSP_Numbered_Selector_TEST.vpk'
+NEW_SELECTOR = 'game/left4dead2/addons/【00】CSP_Numbered_Selector.vpk'
+GO_TEST_COUNT = 120
+
+
+def check_rename(old, new):
+    old_game = {k: v for k, v in old.items() if k.startswith('game/')}
+    new_game = {k: v for k, v in new.items() if k.startswith('game/')}
+    assert len(old_game) == len(new_game) == 84 and NEW_SELECTOR not in old_game
+    old_game[NEW_SELECTOR] = old_game.pop(OLD_SELECTOR)
+    assert old_game == new_game, 'Only the selector filename may change in the game payload'
 
 
 def main():
     assert sha(BASE.read_bytes()) == BASE_SHA
     old = open_bundle(BASE)
     files = dict(old)
+    files[NEW_SELECTOR] = files.pop(OLD_SELECTOR)
+    check_rename(old, files)
     records = []
     game = [name for name in files if name.startswith('game/')]
     assert len(game) == 84
@@ -51,21 +64,22 @@ def main():
             if option == '--smoke':
                 assert row['report']['window_title_verified'] and row['report']['window_title'] == TITLE
                 assert row['report']['portable_release_version'] == TAG and row['report']['deploy_plan_completion_routed']
+                assert row['report']['full_deploy_button_hover_verified']
                 assert all(row['report'][key] == value for key, value in CAPTIONS.items())
             records.append(row)
     print('PASS native Win32 title and both deploy button captions:', TITLE, flush=True)
     test = run(['go', 'test', '-count=1', '-v', './...'], go, env)
     cases = re.findall(r'^--- PASS: (Test[^ /\s]+) \(', test['stdout'], re.MULTILINE)
-    assert len(cases) == len(set(cases)) == 118 and '--- SKIP:' not in test['stdout']
+    assert len(cases) == len(set(cases)) == GO_TEST_COUNT and '--- SKIP:' not in test['stdout']
     assert {'TestOneClickUsesCurrentSpraysAndRollsBackCPair', 'TestOneClickRejectsMissingOrMixedCPairBeforeMutation',
-            'TestStudioWindowTitle'} <= set(cases)
+            'TestStudioWindowTitle', 'TestSelectorNameMigrationWithLegacyCodePage', 'TestFullDeployButtonAmberStates'} <= set(cases)
     records.append(test)
-    print('PASS 118 Go tests, including transactional rollback of C and personalized sprays', flush=True)
+    print(f'PASS {GO_TEST_COUNT} Go tests, including selector filename migration and exact rollback', flush=True)
     assemble(old, files, records, len(cases))
 
 
 def assemble(old, files, records, case_count):
-    assert case_count == 118 and all(row['exit_status'] == 0 for row in records)
+    assert case_count == GO_TEST_COUNT and all(row['exit_status'] == 0 for row in records)
     guides = ('docs/便携整合包使用说明.md', 'docs/喷漆工具使用说明.md', 'docs/C使用说明.md', 'docs/INDEX.md')
     for doc in (*guides, f'docs/releases/{TAG}.md'):
         files[doc] = (ROOT / doc).read_text(encoding='utf-8').encode()
@@ -82,10 +96,12 @@ def assemble(old, files, records, case_count):
                       f'详见 [发布说明](docs/releases/{TAG}.md)。\n').encode()
     files['evidence/portable-deploy-ui.json'] = json.dumps({
         'window_title': TITLE, 'buttons': CAPTIONS, 'game_payload_files': 84, 'go_tests': case_count,
-        'real_game_deployed': False, 'game_payload_unchanged_from': 'v1.15.5',
+        'real_game_deployed': False, 'unchanged_bytes_from': 'v1.15.6',
+        'selector_rename': {OLD_SELECTOR: NEW_SELECTOR},
     }, ensure_ascii=False, indent=2).encode()
     assert all(files[k] == old[k] for k in old if k not in (EXE, 'INSTALL.md', 'README.md', 'PORTABLE_README.md',
-                                                            '使用说明.md', *guides))
+                                                            '使用说明.md', OLD_SELECTOR, 'evidence/portable-deploy-ui.json', *guides))
+    check_rename(old, files)
     OUT.parent.mkdir(parents=True, exist_ok=True)
     candidate = OUT.with_suffix('.candidate.zip')
     archive(candidate, files | {'SHA256SUMS.txt': sums(files)})
@@ -98,7 +114,7 @@ def assemble(old, files, records, case_count):
     assert open_bundle(OUT) == files and sha(BASE.read_bytes()) == BASE_SHA
     save(WORK / 'verification.json', {'status': 'PASS', 'old_zip_sha256': BASE_SHA,
         'new_zip_sha256': sha(OUT.read_bytes()), 'changes': sorted(k for k in files if old.get(k) != files[k]),
-        'commands': records, 'game_payload_unchanged': True})
+        'commands': records, 'selector_rename': {OLD_SELECTOR: NEW_SELECTOR}})
     print('PASS portable archive and hashes:', OUT)
 
 

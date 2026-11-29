@@ -1,12 +1,12 @@
 # L4D2 ESC Enhanced — C 与喷漆工具
 
-求生之路 2 的全屏 ESC 菜单整合包，另提供独立 40 槽喷漆选择器及 Go + Win32 导入工具。**当前汇总发布为 v1.15.6，只发布一个完整便携 ZIP，EXE 直接位于根目录。配套 DLL 1.3.8 适配 Steam Build 26770911；Spray Studio 核心为 1.12.1，选择器 UI 为 0.2.4／DLL 0.2.3。支持 C＋个人槽位一键部署，或仅更新喷漆；需已有配套 L4N。两种操作均可回退。**
+求生之路 2 的全屏 ESC 菜单整合包，另提供独立 40 槽喷漆选择器及 Go + Win32 导入工具。**当前汇总发布为 v1.15.7，只发布一个完整便携 ZIP，EXE 直接位于根目录。配套 DLL 1.3.8 适配 Steam Build 26770911；Spray Studio 核心为 1.12.1，选择器 UI 为 0.2.4／DLL 0.2.3。支持 C＋个人槽位一键部署，或仅更新喷漆；需已有配套 L4N。两种操作均可回退。**
 
 ## 📌 下载与使用说明
 
-**[v1.15.6 Release：下载唯一整合便携包](https://github.com/STC214/L4D2-ESC-Enhanced/releases/tag/v1.15.6)**，安装步骤见 [发布说明](docs/releases/v1.15.6.md)。
+**[v1.15.7 Release：下载唯一整合便携包](https://github.com/STC214/L4D2-ESC-Enhanced/releases/tag/v1.15.7)**，安装步骤见 [发布说明](docs/releases/v1.15.7.md)。
 
-- 唯一下载：`L4D2_Tools_Portable_v1.15.6.zip`。完整解压后，双击 `Deploy.cmd` 部署 C＋原始数字喷漆；要使用当前槽位，打开 `Spray_Manager.cmd` 点「一键部署 ESC＋喷漆…」。整合包不含 L4N、地图或个人素材，详见 [便携整合包使用说明](docs/便携整合包使用说明.md)。
+- 唯一下载：`L4D2_Tools_Portable_v1.15.7.zip`。完整解压后，双击 `Deploy.cmd` 部署 C＋原始数字喷漆；要使用当前槽位，打开 `Spray_Manager.cmd` 点琥珀色的「一键部署 ESC＋喷漆…」。新版选择器资源使用正式文件名 `【00】CSP_Numbered_Selector.vpk`，部署时会停用旧名称。详见 [便携整合包使用说明](docs/便携整合包使用说明.md)。
 - 只装 C：仍下载上面的同一 ZIP，从 `game/` 中取 C 的 VPK＋DLL 配对安装，见 [C 使用说明](docs/C使用说明.md)。
 - 只更新喷漆：已有选择器时，在工具里先构建，再用「仅更新喷漆…」，不动 ESC 或 DLL。勿用数字基础包覆盖想保留的自定义喷漆。详见 [喷漆工具详细使用说明](docs/喷漆工具使用说明.md)。
 

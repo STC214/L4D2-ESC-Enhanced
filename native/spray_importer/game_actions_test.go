@@ -150,6 +150,8 @@ func TestOneClickUsesCurrentSpraysAndRollsBackCPair(t *testing.T) {
 	must(t, atomicWrite(filepath.Join(a.Game, "bin/neko/source_nekomimi.exe"), []byte("fixture loader")))
 	must(t, atomicWrite(filepath.Join(a.Game, filepath.FromSlash(cVPKPath)), []byte("older C")))
 	must(t, atomicWrite(filepath.Join(a.Game, filepath.FromSlash(cDLLPath)), []byte("older helper")))
+	oldSpray := []byte("existing legacy personalized VPK")
+	must(t, atomicWrite(filepath.Join(a.Game, filepath.FromSlash(legacySelectorVPKPath)), oldSpray))
 	must(t, a.Import(source, 7))
 	before := actionTree(t, a.Game)
 	slotsPath := filepath.Join(a.Home, "slots.json")
@@ -167,6 +169,13 @@ func TestOneClickUsesCurrentSpraysAndRollsBackCPair(t *testing.T) {
 	key := slotPath(7, "vtf")
 	if bytes.Equal(packed[key], stock[key]) {
 		t.Fatal("current user slot replaced by numbered baseline")
+	}
+	legacy, err := readGameFile(a.Game, legacySelectorVPKPath)
+	must(t, err)
+	addons, err := readGameFile(a.Game, addonListPath)
+	must(t, err)
+	if !bytes.Equal(legacy.Data, oldSpray) || !bytes.Contains(addons.Data, []byte("\""+legacyVPKName+"\"\t\"0\"")) {
+		t.Fatal("legacy selector not preserved and disabled")
 	}
 	loose, err := readGameFile(a.Game, "update/"+key)
 	must(t, err)

@@ -47,6 +47,56 @@ var studioPaints int
 var paintedActions = map[uint32]bool{}
 var paintedList bool
 var paintedListFocus bool
+var fullDeployHovered bool
+var fullDeploySubclassProc uintptr
+var studioComctl = syscall.NewLazyDLL("comctl32.dll")
+var studioDefSubclass = studioComctl.NewProc("DefSubclassProc")
+
+const fullDeployButtonID = 109
+
+type mouseTrackRequest struct {
+	Size, Flags uint32
+	Window      uintptr
+	HoverTime   uint32
+}
+
+func watchFullDeployButton(hwnd uintptr) bool {
+	if fullDeploySubclassProc == 0 {
+		fullDeploySubclassProc = syscall.NewCallback(fullDeploySubclass)
+	}
+	result, _, _ := studioComctl.NewProc("SetWindowSubclass").Call(hwnd, fullDeploySubclassProc, 1, 0)
+	return result != 0
+}
+
+func fullDeploySubclass(hwnd uintptr, message uint32, wparam, lparam, subclassID, _ uintptr) uintptr {
+	nextHover := fullDeployHovered
+	switch message {
+	case 0x0200: // WM_MOUSEMOVE (including captured moves outside the button)
+		x, y := int32(int16(lparam)), int32(int16(lparam>>16))
+		var area rect
+		call("GetClientRect", hwnd, uintptr(unsafe.Pointer(&area)))
+		nextHover = call("IsWindowEnabled", hwnd) != 0 && x >= 0 && y >= 0 && x < area.Right && y < area.Bottom
+		if nextHover && !fullDeployHovered {
+			request := mouseTrackRequest{Size: uint32(unsafe.Sizeof(mouseTrackRequest{})), Flags: 2, Window: hwnd} // TME_LEAVE
+			nextHover = call("TrackMouseEvent", uintptr(unsafe.Pointer(&request))) != 0
+		}
+	case 0x02a3: // WM_MOUSELEAVE
+		nextHover = false
+	case 0x000a: // WM_ENABLE
+		if wparam == 0 {
+			nextHover = false
+		}
+	case 0x0082: // WM_NCDESTROY
+		fullDeployHovered = false
+		studioComctl.NewProc("RemoveWindowSubclass").Call(hwnd, fullDeploySubclassProc, subclassID)
+	}
+	if nextHover != fullDeployHovered && message != 0x0082 {
+		fullDeployHovered = nextHover
+		call("InvalidateRect", hwnd, 0, 0)
+	}
+	result, _, _ := studioDefSubclass.Call(hwnd, uintptr(message), wparam, lparam)
+	return result
+}
 
 func uiFont(size, weight int) uintptr {
 	h, _, _ := gdi.NewProc("CreateFontW").Call(uintptr(int64(-px(size))), 0, 0, 0, uintptr(weight), 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(utf("Microsoft YaHei UI"))))
@@ -181,8 +231,8 @@ func studioDraw(item *drawItem) bool {
 	return false
 }
 
-func studioAction(dc uintptr, area rect, id, state uint32, title string) {
-	base, ink := rgb(29, 45, 68), studioText
+func studioActionColors(id, state uint32, hovered bool) (base, ink, border uintptr) {
+	base, ink, border = rgb(29, 45, 68), studioText, studioBorder
 	if id == 106 || id == 103 {
 		base, ink = studioAccent, studioBG
 	}
@@ -195,10 +245,25 @@ func studioAction(dc uintptr, area rect, id, state uint32, title string) {
 	if state&4 != 0 {
 		base, ink = rgb(24, 35, 52), studioMuted
 	}
-	border := studioBorder
 	if state&16 != 0 {
 		border = studioAccent
 	}
+	if id == fullDeployButtonID && state&4 == 0 {
+		base, ink, border = rgb(121, 80, 31), rgb(255, 255, 255), rgb(174, 124, 64)
+		if state&1 != 0 {
+			base = rgb(99, 61, 22)
+		} else if hovered {
+			base = rgb(137, 92, 43)
+		}
+		if studioItemFocus(state) {
+			border = rgb(240, 192, 130)
+		}
+	}
+	return
+}
+
+func studioAction(dc uintptr, area rect, id, state uint32, title string) {
+	base, ink, border := studioActionColors(id, state, fullDeployHovered)
 	roundArea(dc, area, base, border, 10)
 	drawText(dc, title, area, ink, font, true)
 }

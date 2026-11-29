@@ -50,7 +50,15 @@ func TestStudioTextContrast(t *testing.T) {
 		}
 		return .2126*channels[0] + .7152*channels[1] + .0722*channels[2]
 	}
-	for _, pair := range [][2]uintptr{{studioText, studioCard}, {studioMuted, studioCard}, {studioBG, studioAccent}, {studioBG, rgb(31, 181, 157)}, {studioText, rgb(39, 60, 88)}} {
+	pairs := [][2]uintptr{{studioText, studioCard}, {studioMuted, studioCard}, {studioBG, studioAccent}, {studioBG, rgb(31, 181, 157)}, {studioText, rgb(39, 60, 88)}}
+	for _, state := range []struct {
+		flags   uint32
+		hovered bool
+	}{{0, false}, {0, true}, {1, true}} {
+		base, ink, _ := studioActionColors(fullDeployButtonID, state.flags, state.hovered)
+		pairs = append(pairs, [2]uintptr{ink, base})
+	}
+	for _, pair := range pairs {
 		a, b := luminance(pair[0]), luminance(pair[1])
 		if a < b {
 			a, b = b, a
@@ -58,6 +66,34 @@ func TestStudioTextContrast(t *testing.T) {
 		if (a+.05)/(b+.05) < 4.5 {
 			t.Fatal("insufficient text contrast", pair)
 		}
+	}
+}
+
+func TestFullDeployButtonAmberStates(t *testing.T) {
+	for _, item := range []struct {
+		state   uint32
+		hovered bool
+		want    uintptr
+	}{
+		{0, false, rgb(121, 80, 31)}, {0, true, rgb(137, 92, 43)},
+		{1, true, rgb(99, 61, 22)}, {1 | 4, true, rgb(24, 35, 52)},
+	} {
+		base, _, _ := studioActionColors(fullDeployButtonID, item.state, item.hovered)
+		if base != item.want {
+			t.Fatal(item, base)
+		}
+	}
+	base, _, _ := studioActionColors(103, 0, true)
+	if base != studioAccent {
+		t.Fatal("spray-only button's existing style changed")
+	}
+	_, _, focus := studioActionColors(fullDeployButtonID, 16, false)
+	_, _, noFocus := studioActionColors(fullDeployButtonID, 16|0x200, false)
+	if focus == noFocus {
+		t.Fatal("keyboard focus cue missing")
+	}
+	if unsafe.Sizeof(mouseTrackRequest{}) != 24 || unsafe.Offsetof(mouseTrackRequest{}.Window) != 8 {
+		t.Fatal("TRACKMOUSEEVENT x64 ABI mismatch")
 	}
 }
 
