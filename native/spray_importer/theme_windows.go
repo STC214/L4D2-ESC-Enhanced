@@ -8,25 +8,86 @@ import (
 )
 
 type placement struct{ X, Y, W, H int }
+
+const (
+	studioMinW  = 820
+	studioMinH  = 560
+	studioReady = "就绪。导入素材后可构建；仅更新喷漆前请先构建，整套部署会使用当前槽位自动构建。"
+)
+
+var studioLabels = [...]string{
+	"喷漆工作台", "游戏安装目录 · 自动保存", "槽位预览",
+	"动画最低帧数（2～256）", "SPRAY STUDIO  /  导入素材 → 构建部署包 → 更新游戏",
+	"喷漆槽位", "等比例预览", "操作状态 · 可滚动查看",
+}
+
+var studioGroups = [...]string{
+	"01  导入素材 · 仅修改本地槽位",
+	"02  构建与部署 · 部署前请退出游戏",
+	"03  维护与恢复",
+}
+
+var studioActions = [...]struct {
+	ID    int
+	Title string
+}{
+	{101, "导入到所选槽位…"}, {106, "导入目录并排序…"}, {107, "导入喷漆 VPK（最多 2 个）…"},
+	{102, "构建部署包"}, {103, sprayOnlyButtonText}, {fullDeployButtonID, fullDeployButtonText},
+	{105, "打开本地数据目录"}, {108, "重置全部本地槽位…"},
+	{104, "回退游戏更改…"}, {113, "清理游戏内项目…"},
+}
+
 type studioLayout struct {
-	Labels                      [6]placement
-	Buttons                     [10]placement
+	Labels                      [len(studioLabels)]placement
+	Groups                      [len(studioGroups)]placement
+	Buttons                     [len(studioActions)]placement
+	Cards                       [6]placement
 	List, Path, Status, Preview placement
 	Progress, Minimum           placement
 }
 
+// Fit the workflow controls and status panel on short high-DPI work areas.
+func studioFitScale(dpiScale float64, availableW, availableH int) float64 {
+	if availableW <= 0 || availableH <= 0 {
+		return dpiScale
+	}
+	return min(dpiScale, float64(availableW)/studioMinW, float64(availableH)/studioMinH)
+}
+
 func studioGeometry(w, h int) studioLayout {
 	var p studioLayout
-	p.Labels = [6]placement{{40, 26, w - 80, 34}, {40, 118, w - 330, 20}, {304, 210, w - 330, 26}, {w - 262, 118, 218, 20}, {40, 66, w - 80, 22}, {36, 210, 218, 24}}
-	p.List = placement{32, 246, 221, h - 338}
-	p.Path = placement{44, 145, w - 340, 24}
-	p.Status = placement{38, h - 57, w - 76, 38}
-	size := min(280, h-340, w-572)
-	p.Preview = placement{304, 246, size, size}
-	p.Progress = placement{304, 246 + size + 9, size, 12}
-	p.Minimum = placement{w - 250, 145, 110, 24}
-	for i := range p.Buttons {
-		p.Buttons[i] = placement{w - 236, 246 + i*28, 212, 24}
+	const top, left, actionWidth = 166, 222, 374
+	actionX := w - actionWidth - 16
+	previewW := actionX - left - 12
+	mainH := h - 266
+	p.Cards = [6]placement{
+		{16, 14, w - 32, 70}, {16, 94, w - 32, 60},
+		{16, top, 194, mainH}, {left, top, previewW, mainH},
+		{actionX, top, actionWidth, mainH}, {16, h - 92, w - 32, 78},
+	}
+	size := min(344, previewW-32, mainH-96)
+	p.Preview = placement{left + (previewW-size)/2, top + 51, size, size}
+	p.Labels = [len(studioLabels)]placement{
+		{32, 22, w - 64, 34}, {30, 102, w - 284, 20},
+		{left + 12, top + 12, previewW - 24, 26}, {w - 233, 102, 200, 20},
+		{32, 57, w - 64, 20}, {28, top + 12, 170, 26},
+		{left + 12, top + 61 + size, previewW - 24, 32}, {30, h - 86, w - 60, 19},
+	}
+	p.Path = placement{30, 124, w - 284, 22}
+	p.Minimum = placement{w - 233, 124, 95, 22}
+	p.List = placement{27, top + 44, 172, mainH - 55}
+	p.Status = placement{30, h - 65, w - 60, 34}
+	p.Progress = placement{30, h - 25, w - 60, 4}
+	x, full := actionX+12, actionWidth-24
+	half := (full - 8) / 2
+	for i := range p.Groups {
+		p.Groups[i] = placement{x, top + 9 + 94*i, full, 22}
+	}
+	p.Buttons = [...]placement{
+		{x, top + 34, half, 28}, {x + half + 8, top + 34, half, 28}, {x, top + 65, full, 28},
+		{x, top + 128, half, 28}, {x + half + 8, top + 128, half, 28}, {x, top + 159, full, 28},
+		{x, top + 222, half, 28}, {x + half + 8, top + 222, half, 28},
+		{x, top + 253, half, 28}, {x + half + 8, top + 253, half, 28},
 	}
 	return p
 }
@@ -141,7 +202,7 @@ func logicalRect(p placement) rect {
 func studioPaint(dc uintptr) {
 	var r rect
 	call("GetClientRect", window, uintptr(unsafe.Pointer(&r)))
-	w, h := int(float64(r.Right)/scale), int(float64(r.Bottom)/scale)
+	w, h := logicalSize(r.Right, r.Bottom)
 	studioScene(dc, w, h)
 }
 
@@ -149,19 +210,24 @@ func studioScene(dc uintptr, w, h int) {
 	studioPaints++
 	r := logicalRect(placement{0, 0, w, h})
 	fillArea(dc, r, studioBG)
-	for _, p := range []placement{{20, 16, w - 40, 82}, {20, 112, w - 40, 68}, {20, 196, 245, h - 276}, {282, 196, w - 302, h - 276}, {20, h - 66, w - 40, 50}} {
-		roundArea(dc, logicalRect(p), studioCard, studioBorder, 16)
+	layout := studioGeometry(w, h)
+	for _, card := range layout.Cards {
+		roundArea(dc, logicalRect(card), studioCard, studioBorder, 14)
 	}
-	roundArea(dc, logicalRect(placement{36, 139, w - 324, 34}), rgb(24, 39, 61), studioBorder, 10)
-	roundArea(dc, logicalRect(placement{previewArea.X - 4, previewArea.Y - 4, previewArea.W + 8, previewArea.H + 8}), rgb(9, 17, 31), studioBorder, 12)
-	fillArea(dc, logicalRect(placement{22, 32, 3, 44}), studioAccent)
+	for _, p := range []placement{layout.Path, layout.Minimum, layout.Preview} {
+		roundArea(dc, logicalRect(placement{p.X - 3, p.Y - 3, p.W + 6, p.H + 6}), rgb(24, 39, 61), studioBorder, 8)
+	}
+	for _, p := range layout.Groups[1:] {
+		fillArea(dc, logicalRect(placement{p.X, p.Y - 4, p.W, 1}), studioBorder)
+	}
+	fillArea(dc, logicalRect(placement{17, 29, 3, 38}), studioAccent)
 }
 
 func drawText(dc uintptr, value string, r rect, colour, face uintptr, center bool) {
 	old, _, _ := gdi.NewProc("SelectObject").Call(dc, face)
 	gdi.NewProc("SetTextColor").Call(dc, colour)
 	gdi.NewProc("SetBkMode").Call(dc, 1)
-	flags := uintptr(4 | 32 | 0x8000)
+	flags := uintptr(4 | 32 | 0x800 | 0x8000)
 	if center {
 		flags |= 1
 	}
@@ -233,19 +299,31 @@ func studioDraw(item *drawItem) bool {
 
 func studioActionColors(id, state uint32, hovered bool) (base, ink, border uintptr) {
 	base, ink, border = rgb(29, 45, 68), studioText, studioBorder
-	if id == 106 || id == 103 {
+	if id == 102 {
 		base, ink = studioAccent, studioBG
 	}
+	if id == 103 {
+		base, ink, border = rgb(22, 62, 68), rgb(176, 245, 231), rgb(46, 106, 107)
+	}
+	if id == 108 || id == 113 {
+		base, ink, border = rgb(58, 40, 54), rgb(255, 209, 204), rgb(106, 63, 71)
+	}
 	if state&1 != 0 {
-		base = rgb(39, 60, 88)
-		if id == 106 || id == 103 {
+		switch id {
+		case 102:
 			base = rgb(31, 181, 157)
+		case 103:
+			base = rgb(34, 83, 85)
+		case 108, 113:
+			base = rgb(83, 49, 62)
+		default:
+			base = rgb(39, 60, 88)
 		}
 	}
 	if state&4 != 0 {
 		base, ink = rgb(24, 35, 52), studioMuted
 	}
-	if state&16 != 0 {
+	if studioItemFocus(state) {
 		border = studioAccent
 	}
 	if id == fullDeployButtonID && state&4 == 0 {
@@ -271,7 +349,7 @@ func studioAction(dc uintptr, area rect, id, state uint32, title string) {
 func studioControlColour(dc, hwnd uintptr, edit bool) uintptr {
 	gdi.NewProc("SetBkMode").Call(dc, 1)
 	colour := studioText
-	if hwnd == labels[1] || hwnd == labels[3] || hwnd == labels[4] || hwnd == statusLabel {
+	if hwnd == labels[1] || hwnd == labels[3] || hwnd == labels[4] || hwnd == labels[6] || hwnd == labels[7] {
 		colour = studioMuted
 	}
 	gdi.NewProc("SetTextColor").Call(dc, colour)

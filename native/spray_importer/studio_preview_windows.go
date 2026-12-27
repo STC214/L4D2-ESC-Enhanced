@@ -14,7 +14,7 @@ func renderStudioPreview(path string) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	scale = 1
-	const w, h = 964, 661
+	const w, h = 1040, 680
 	font = uiFont(16, 400)
 	defer gdi.NewProc("DeleteObject").Call(font)
 	closeStudio := initStudio()
@@ -35,13 +35,14 @@ func renderStudioPreview(path string) error {
 	p := studioGeometry(w, h)
 	previewArea = p.Preview
 	studioScene(dc, w, h)
-	titles := []string{"SPRAY STUDIO", "游戏安装目录", "槽位 01 · 内置编号测试图", "动画最低帧数（2～256）", "40 SLOTS  /  静态与动画喷漆  /  循环预览与完整导入", "素材目录   00 / 40"}
+	titles := studioLabels
+	titles[2], titles[5], titles[6] = "槽位 01 · 默认喷漆", "槽位 · 已导入 00/40", "静态喷漆 · 256 × 256"
 	for i, title := range titles {
 		face, ink := font, studioText
 		if i == 0 {
 			face = titleFont
 		}
-		if i == 1 || i == 3 || i == 4 {
+		if i == 1 || i == 3 || i == 4 || i == 6 || i == 7 {
 			face, ink = smallFont, studioMuted
 		}
 		if i == 2 || i == 5 {
@@ -53,8 +54,8 @@ func renderStudioPreview(path string) error {
 	fillArea(dc, logicalRect(p.Minimum), rgb(24, 39, 61))
 	drawText(dc, "30", logicalRect(p.Minimum), studioText, font, false)
 	fillArea(dc, logicalRect(p.Progress), studioBorder)
-	for i := 0; i < p.List.H/40; i++ {
-		r := logicalRect(placement{p.List.X, p.List.Y + i*40, p.List.W, 40})
+	for i := 0; i < p.List.H/34; i++ {
+		r := logicalRect(placement{p.List.X, p.List.Y + i*34, p.List.W, 34})
 		if i == 0 {
 			fillArea(dc, r, rgb(22, 62, 68))
 		}
@@ -63,10 +64,13 @@ func renderStudioPreview(path string) error {
 		drawText(dc, fmt.Sprintf("%02d", i+1), nr, studioAccent, captionFont, true)
 		nr.Left = nr.Right + int32(px(6))
 		nr.Right = r.Right
-		drawText(dc, "编号测试图", nr, studioText, smallFont, false)
+		drawText(dc, "默认", nr, studioText, smallFont, false)
 	}
-	for i, title := range []string{"导入 VPK（最多2个）…", "整目录导入并排序…", "单张导入到当前槽位…", "构建部署包", "部署到游戏（已有选择器）", "回退最近操作", "打开数据目录", "恢复全部默认槽位…", "一键部署到游戏…", "清理游戏内本项目产物…"} {
-		studioAction(dc, logicalRect(p.Buttons[i]), []uint32{107, 106, 101, 102, 103, 104, 105, 108, 109, 113}[i], 0, title)
+	for i, title := range studioGroups {
+		drawText(dc, title, logicalRect(p.Groups[i]), studioText, smallFont, false)
+	}
+	for i, item := range studioActions {
+		studioAction(dc, logicalRect(p.Buttons[i]), uint32(item.ID), 0, item.Title)
 	}
 	files, e := readVPK(embeddedVPK)
 	if e != nil {
@@ -89,7 +93,7 @@ func renderStudioPreview(path string) error {
 	}
 	imageInfo := bitmapInfo{Size: 40, Width: 256, Height: -256, Planes: 1, Bits: 32}
 	gdi.NewProc("StretchDIBits").Call(dc, uintptr(p.Preview.X), uintptr(p.Preview.Y), uintptr(p.Preview.W), uintptr(p.Preview.H), 0, 0, 256, 256, uintptr(unsafe.Pointer(&rgba[0])), uintptr(unsafe.Pointer(&imageInfo)), 0, 0x00cc0020)
-	drawText(dc, "就绪 · 原生离线工作流，不改动原始素材。", logicalRect(p.Status), studioMuted, smallFont, false)
+	drawText(dc, studioReady, logicalRect(p.Status), studioText, smallFont, false)
 	gdi.NewProc("SelectObject").Call(dc, old)
 	raw := make([]byte, w*h*4)
 	lines, _, _ := gdi.NewProc("GetDIBits").Call(dc, bitmap, 0, h, uintptr(unsafe.Pointer(&raw[0])), uintptr(unsafe.Pointer(&info)), 0)

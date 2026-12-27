@@ -4,7 +4,7 @@ import "testing"
 
 func TestStudioWindowTitle(t *testing.T) {
 	tests := map[string]string{
-		"":        "CSP Spray Studio 1.12.1 · Go + Win32",
+		"":        "CSP Spray Studio 1.12.2 · Go + Win32",
 		"v1.15.6": "CSP Spray Studio · 便携版 v1.15.6",
 		"v2.10.3": "CSP Spray Studio · 便携版 v2.10.3",
 	}

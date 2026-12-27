@@ -94,8 +94,9 @@ type openFile struct {
 
 var window, slotList, pathEdit, statusLabel, font uintptr
 var largeIcon, smallIcon uintptr
-var buttons [10]uintptr
-var labels [6]uintptr
+var buttons [len(studioActions)]uintptr
+var labels [len(studioLabels)]uintptr
+var groupLabels [len(studioGroups)]uintptr
 var app *App
 var preview []byte
 var currentClip *previewClip
@@ -115,6 +116,7 @@ var savedFocus uintptr
 var importProgress, minimumEdit uintptr
 var progressObserved bool
 var gamePathRestored bool
+var smokeBusyLocked bool
 
 type progressEvent struct {
 	Percent int
@@ -201,14 +203,22 @@ func widget(class, title string, style uint32, id int) uintptr {
 	return h
 }
 
-func setStatus(s string) { text(statusLabel, s) }
+func setReadout(hwnd uintptr, s string) {
+	s = strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\n", "\r\n")
+	text(hwnd, s)
+	send(hwnd, 0xb1, 0, 0) // EM_SETSEL
+	send(hwnd, 0xb7, 0, 0) // EM_SCROLLCARET
+}
+
+func setStatus(s string) { setReadout(statusLabel, s) }
 
 func saveGamePath(showStatus bool) error {
+	previous := app.Settings.GameDirectory
 	err := app.RememberGameDirectory(windowText(pathEdit))
 	if showStatus {
 		if err != nil {
 			setStatus("游戏目录尚未保存：" + err.Error())
-		} else {
+		} else if app.Settings.GameDirectory != previous {
 			setStatus("游戏目录已自动保存，下次启动将恢复。")
 		}
 	}
@@ -234,7 +244,7 @@ func confirm(s string) bool {
 func updateList() {
 	importedCount = len(app.State.Slots)
 	if labels[5] != 0 {
-		text(labels[5], fmt.Sprintf("素材目录   %02d / 40", importedCount))
+		text(labels[5], fmt.Sprintf("槽位 · 已导入 %02d/40", importedCount))
 	}
 	send(slotList, 0x184, 0, 0)
 	for n := 1; n <= 40; n++ {
@@ -277,27 +287,28 @@ func selectionChanged() {
 	}
 	if e != nil {
 		preview = nil
-		text(labels[2], fmt.Sprintf("槽位 %02d · 预览读取失败", selected))
+		text(labels[2], fmt.Sprintf("槽位 %02d · 预览失败", selected))
+		setReadout(labels[6], "选中素材无法预览")
 		call("InvalidateRect", window, 0, 1)
 		setStatus(e.Error())
 		return
 	}
 	setPreview(img)
 	currentClip, previewStart = clip, time.Now()
+	detail := fmt.Sprintf("静态喷漆 · %d × %d", clip.Info.Width, clip.Info.Height)
 	if clip.Info.Frames > 1 {
 		call("SetTimer", window, 2, ptrInt(max(10, int(1000/clip.FPS))), 0)
-		setStatus(fmt.Sprintf("动画喷漆 · %d 帧 · %.3g FPS · 预览循环播放，构建保留全部帧", clip.Info.Frames, clip.FPS))
-	} else {
-		setStatus(fmt.Sprintf("静态喷漆预览 · %d×%d", clip.Info.Width, clip.Info.Height))
+		detail = fmt.Sprintf("循环播放 · %d 帧 · %.3g FPS", clip.Info.Frames, clip.FPS)
 	}
-	title := slotTitle(selected) + "（默认）"
+	title := "默认喷漆"
 	if row, ok := app.State.Slots[selected]; ok {
-		title = slotTitle(selected)
+		title = "已导入"
 		if row.Animation != nil {
-			setStatus(row.Animation.description() + "；循环预览，构建后部署")
+			detail += "\n" + row.Animation.description()
 		}
 	}
-	text(labels[2], fmt.Sprintf("槽位 %02d  ·  %s", selected, title))
+	text(labels[2], fmt.Sprintf("槽位 %02d · %s", selected, title))
+	setReadout(labels[6], detail)
 }
 
 func chooseFile() (string, error) {
@@ -435,6 +446,7 @@ func operation(id int) {
 	}
 	if id == 108 {
 		if !confirm("恢复全部 40 个槽位为默认编号喷漆？\n将清空当前导入绑定，保留原始文件、历史母版及清单备份，方便重新导入。\n这一步不直接修改游戏；如需恢复游戏内喷漆，请随后构建并退出游戏后部署。") {
+			setStatus("已取消重置；本地槽位和游戏文件保持原样。")
 			return
 		}
 		setStatus("正在备份清单并恢复全部默认槽位……")
@@ -525,9 +537,11 @@ func operation(id int) {
 		return
 	}
 	if id == 103 && !confirm("仅更新喷漆（需已有选择器）。\n请先退出游戏并构建部署包。本操作更新喷漆 VPK 和 80 个素材，不动 ESC 菜单、C 配套 DLL 或选择器 DLL。现有文件会先备份。\n\n继续？") {
+		setStatus("已取消更新；游戏文件保持原样。")
 		return
 	}
 	if id == 104 && !confirm("请先退出游戏。回退最近一次部署或项目清理？\n新安装的项目文件会移除，原有文件从备份恢复；外部改动会阻止回退。工具本地槽位不清空。") {
+		setStatus("已取消回退；游戏文件保持原样。")
 		return
 	}
 	switch id {
@@ -563,16 +577,24 @@ func operation(id int) {
 func place(h uintptr, x, y, w, hgt int) {
 	call("MoveWindow", h, ptrInt(px(x)), ptrInt(px(y)), ptrInt(px(w)), ptrInt(px(hgt)), 1)
 }
+
+func logicalSize(width, height int32) (int, int) {
+	return int(float64(width)/scale + .5), int(float64(height)/scale + .5)
+}
+
 func layout() {
 	var r rect
 	call("GetClientRect", window, uintptr(unsafe.Pointer(&r)))
-	w, h := int(float64(r.Right)/scale), int(float64(r.Bottom)/scale)
+	w, h := logicalSize(r.Right, r.Bottom)
 	p := studioGeometry(w, h)
 	for i, r := range p.Labels {
 		place(labels[i], r.X, r.Y, r.W, r.H)
 	}
 	for i, r := range p.Buttons {
 		place(buttons[i], r.X, r.Y, r.W, r.H)
+	}
+	for i, r := range p.Groups {
+		place(groupLabels[i], r.X, r.Y, r.W, r.H)
 	}
 	for hwnd, r := range map[uintptr]placement{pathEdit: p.Path, slotList: p.List, statusLabel: p.Status, importProgress: p.Progress, minimumEdit: p.Minimum} {
 		place(hwnd, r.X, r.Y, r.W, r.H)
@@ -604,7 +626,8 @@ func wndProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 	case 0x0024:
 		// MINMAXINFO: reserved point, max size/pos, minimum tracking, maximum tracking.
 		points := (*[5]point)(unsafe.Pointer(l))
-		points[3] = point{int32(px(920)), int32(px(650))}
+		minimum := studioWindowBounds(studioMinW, studioMinH)
+		points[3] = point{minimum.Right - minimum.Left, minimum.Bottom - minimum.Top}
 		return 0
 	case 0x0111:
 		if busy {
@@ -637,6 +660,10 @@ func wndProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 				setStatus(fmt.Sprintf("%d%% · %s", value.Percent, value.Stage))
 				if smoke && value.Percent == 50 && send(importProgress, 0x408, 0, 0) == 50 {
 					progressObserved = true
+					smokeBusyLocked = true
+					for _, button := range buttons {
+						smokeBusyLocked = smokeBusyLocked && call("IsWindowEnabled", button) == 0
+					}
 				}
 			}
 		default:
@@ -646,7 +673,7 @@ func wndProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		select {
 		case result := <-completed:
 			uiBusy(false)
-			if result.Err == nil {
+			if result.Err == nil && result.ID != 109 && result.ID != 113 {
 				send(importProgress, 0x402, 100, 0)
 			} else {
 				send(importProgress, 0x402, 0, 0)
@@ -671,7 +698,7 @@ func wndProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 							setStatus("游戏目录中没有待清理的项目组件，未删除文件。")
 							return 0
 						}
-						question := fmt.Sprintf("清理目标：%s\n将处理 %d 个项目目标，范围仅限：\nC 的 VPK 与 CSessionDefaults.dll；喷漆选择器 VPK、CSPSelector.dll、40 份 VTF 和 40 份 VMT、诊断编号 VPK，以及这些项目在 addonlist.txt 中的条目。\n不删除 L4N、其他 MOD、游戏原生文件、config.cfg、工具数据或原图。\n完整绝对路径清单：%s\n先备份再清理，可用‘回退最近操作’恢复。确认执行？", request.Plan.Game, len(request.Plan.After), request.Preview)
+						question := fmt.Sprintf("清理目标：%s\n将处理 %d 个项目目标，范围仅限：\nC 的 VPK 与 CSessionDefaults.dll；喷漆选择器 VPK、CSPSelector.dll、40 份 VTF 和 40 份 VMT、诊断编号 VPK，以及这些项目在 addonlist.txt 中的条目。\n不删除 L4N、其他 MOD、游戏原生文件、config.cfg、工具数据或原图。\n完整绝对路径清单：%s\n先备份再清理，可用‘回退游戏更改…’恢复。确认执行？", request.Plan.Game, len(request.Plan.After), request.Preview)
 						if !confirm(question) {
 							setStatus("已取消清理；游戏文件未更改。")
 							return 0
@@ -736,6 +763,7 @@ func wndProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 						call("KillTimer", hwnd, 2)
 						preview, currentClip = nil, nil
 						call("InvalidateRect", hwnd, 0, 1)
+						setReadout(labels[6], "动画预览停止")
 						setStatus(err.Error())
 					} else {
 						currentFrame = frame
@@ -865,6 +893,7 @@ func runSmoke() {
 	good := true
 	controls := append([]uintptr{slotList, pathEdit, statusLabel, importProgress, minimumEdit}, buttons[:]...)
 	controls = append(controls, labels[:]...)
+	controls = append(controls, groupLabels[:]...)
 	for _, h := range controls {
 		var r rect
 		call("GetWindowRect", h, uintptr(unsafe.Pointer(&r)))
@@ -879,21 +908,49 @@ func runSmoke() {
 		good = false
 	}
 	iconsOK := largeIcon != 0 && smallIcon != 0 && send(window, 0x7f, 1, 0) == largeIcon && send(window, 0x7f, 0, 0) == smallIcon
-	resetPresent := call("GetDlgItem", window, 108) == buttons[7] && buttons[7] != 0
-	if !iconsOK || !resetPresent || call("GetDlgItem", window, 109) != buttons[8] || call("GetDlgItem", window, 113) != buttons[9] || buttons[8] == 0 || buttons[9] == 0 || !progressObserved || !gamePathRestored || windowText(minimumEdit) != strconv.Itoa(app.Settings.MinimumAnimationFrames) {
+	resetPresent := call("GetDlgItem", window, 108) != 0
+	if !iconsOK || !resetPresent || !progressObserved || !gamePathRestored || windowText(minimumEdit) != strconv.Itoa(app.Settings.MinimumAnimationFrames) {
 		good = false
 	}
 	styled := studioPaints > 0 && paintedList && len(paintedActions) == len(buttons) && paintedListFocus
 	caption := windowText(window)
 	titleOK := caption == studioWindowTitle(portableReleaseVersion)
-	sprayOnlyCaption, fullDeployCaption := windowText(buttons[4]), windowText(buttons[8])
-	deployLabelsOK := call("GetDlgItem", window, 103) == buttons[4] &&
-		sprayOnlyCaption == sprayOnlyButtonText && fullDeployCaption == fullDeployButtonText
+	sprayOnlyCaption := windowText(call("GetDlgItem", window, 103))
+	fullDeployCaption := windowText(call("GetDlgItem", window, fullDeployButtonID))
+	actionsOK := true
+	for i, item := range studioActions {
+		actionsOK = actionsOK && call("GetDlgItem", window, uintptr(item.ID)) == buttons[i] && windowText(buttons[i]) == item.Title
+	}
 	fullDeploy := call("GetDlgItem", window, fullDeployButtonID)
 	send(fullDeploy, 0x0200, 0, 1|1<<16) // WM_MOUSEMOVE at client point (1,1)
 	entered := fullDeployHovered
 	send(fullDeploy, 0x02a3, 0, 0) // WM_MOUSELEAVE
 	hoverRouteOK := entered && !fullDeployHovered
+	// Test the real child-window order, including the two selectable readouts.
+	tabOrder := append([]uintptr{pathEdit, minimumEdit, slotList, labels[6]}, buttons[:]...)
+	tabOrder = append(tabOrder, statusLabel)
+	nativeTabsOK := true
+	for i, child := range tabOrder {
+		next := tabOrder[(i+1)%len(tabOrder)]
+		nativeTabsOK = nativeTabsOK && call("GetNextDlgTabItem", window, child, 0) == next
+	}
+	message := "保留最近的操作结果\r\n第二行\r\n第三行\r\n第四行"
+	setStatus(message)
+	send(slotList, 0x186, 39, 0)
+	send(window, 0x111, 100|1<<16, slotList)
+	readoutsOK := strings.HasPrefix(windowText(labels[2]), "槽位 40") &&
+		windowText(statusLabel) == message && send(statusLabel, 0xba, 0, 0) == 4
+	send(statusLabel, 0xb6, 0, 10) // EM_LINESCROLL
+	readoutsOK = readoutsOK && send(statusLabel, 0xce, 0, 0) > 0
+	setStatus("新的操作结果")
+	readoutsOK = readoutsOK && send(statusLabel, 0xce, 0, 0) == 0
+	minimum := studioWindowBounds(studioMinW, studioMinH)
+	call("SetWindowPos", window, 0, 0, 0, uintptr(minimum.Right-minimum.Left), uintptr(minimum.Bottom-minimum.Top), 0x16)
+	minimumOK := checkMinimumStudioWindow(controls)
+	unlocked := true
+	for _, button := range buttons {
+		unlocked = unlocked && call("IsWindowEnabled", button) != 0
+	}
 	if !styled {
 		good = false
 	}
@@ -906,17 +963,64 @@ func runSmoke() {
 		status = "FAIL"
 		smokeError = "native window title"
 	}
-	if !deployLabelsOK {
+	if !actionsOK {
 		status = "FAIL"
-		smokeError = "native deploy button captions"
+		smokeError = "native action button captions or IDs"
 	}
 	if !hoverRouteOK {
 		status = "FAIL"
 		smokeError = "native full deploy hover states"
 	}
-	if e := saveJSON(smokeReport, map[string]any{"status": status, "runtime": "native Win32 window/message loop/GDI preview", "slots": 40, "action_buttons": len(buttons), "reset_button_present": resetPresent, "progress_control_observed": progressObserved, "game_path_saved_and_restored": gamePathRestored, "minimum_frames": app.Settings.MinimumAnimationFrames, "controls_fit": good, "client_width": client.Right, "client_height": client.Bottom, "python_used": false, "async_worker_completed": smokeWorkerDone, "embedded_icons_loaded": iconsOK, "studio_theme_painted": styled, "animation_timer_completed": smokeAnimationTick, "preview_only_paints": previewFramePaints, "window_title": caption, "window_title_verified": titleOK, "portable_release_version": portableReleaseVersion, "studio_version": sprayStudioVersion, "spray_only_button": sprayOnlyCaption, "full_deploy_button": fullDeployCaption, "deploy_plan_completion_routed": smokeDeployRouted, "full_deploy_button_hover_verified": hoverRouteOK}); e != nil {
+	if !nativeTabsOK || !readoutsOK || !minimumOK || !unlocked || !smokeBusyLocked {
+		status = "FAIL"
+		smokeError = fmt.Sprintf("native interaction: tabs=%t readouts=%t minimum=%t busy=%t unlocked=%t", nativeTabsOK, readoutsOK, minimumOK, smokeBusyLocked, unlocked)
+	}
+	if e := saveJSON(smokeReport, map[string]any{"status": status, "runtime": "native Win32 window/message loop/GDI preview", "slots": 40, "action_buttons": len(buttons), "reset_button_present": resetPresent, "progress_control_observed": progressObserved, "game_path_saved_and_restored": gamePathRestored, "minimum_frames": app.Settings.MinimumAnimationFrames, "controls_fit": good, "client_width": client.Right, "client_height": client.Bottom, "python_used": false, "async_worker_completed": smokeWorkerDone, "embedded_icons_loaded": iconsOK, "studio_theme_painted": styled, "animation_timer_completed": smokeAnimationTick, "preview_only_paints": previewFramePaints, "window_title": caption, "window_title_verified": titleOK, "portable_release_version": portableReleaseVersion, "studio_version": sprayStudioVersion, "spray_only_button": sprayOnlyCaption, "full_deploy_button": fullDeployCaption, "deploy_plan_completion_routed": smokeDeployRouted, "full_deploy_button_hover_verified": hoverRouteOK, "action_ids_and_captions_verified": actionsOK, "native_tab_order": nativeTabsOK, "scrollable_status_preserved_on_slot_change": readoutsOK, "minimum_window_and_button_text_fit": minimumOK, "actions_disabled_during_work_and_restored": unlocked && smokeBusyLocked}); e != nil {
 		smokeError = e.Error()
 	}
+}
+
+func checkMinimumStudioWindow(controls []uintptr) bool {
+	var client rect
+	call("GetClientRect", window, uintptr(unsafe.Pointer(&client)))
+	if client.Right != int32(px(studioMinW)) || client.Bottom != int32(px(studioMinH)) {
+		return false
+	}
+	var origin point
+	call("ClientToScreen", window, uintptr(unsafe.Pointer(&origin)))
+	for _, child := range controls {
+		var r rect
+		if call("GetWindowRect", child, uintptr(unsafe.Pointer(&r))) == 0 ||
+			r.Left < origin.X || r.Top < origin.Y || r.Right > origin.X+client.Right || r.Bottom > origin.Y+client.Bottom {
+			return false
+		}
+	}
+	dc := call("GetDC", window)
+	if dc == 0 {
+		return false
+	}
+	defer call("ReleaseDC", window, dc)
+	for _, child := range append(buttons[:], groupLabels[:]...) {
+		var measured, bounds rect
+		call("GetClientRect", child, uintptr(unsafe.Pointer(&bounds)))
+		old, _, _ := gdi.NewProc("SelectObject").Call(dc, send(child, 0x31, 0, 0)) // WM_GETFONT
+		call("DrawTextW", dc, uintptr(unsafe.Pointer(utf(windowText(child)))), ^uintptr(0),
+			uintptr(unsafe.Pointer(&measured)), 0xc20) // DT_CALCRECT | DT_NOPREFIX | DT_SINGLELINE
+		gdi.NewProc("SelectObject").Call(dc, old)
+		if measured.Right <= 0 || measured.Right+int32(px(12)) > bounds.Right || measured.Bottom > bounds.Bottom {
+			return false
+		}
+	}
+	return true
+}
+
+const studioWindowStyle = 0x02cf0000
+const studioReadoutStyle = 0x00210844 // Scrollable, selectable multiline EDIT; read only.
+
+func studioWindowBounds(w, h int) rect {
+	r := rect{Right: int32(px(w)), Bottom: int32(px(h))}
+	call("AdjustWindowRectEx", uintptr(unsafe.Pointer(&r)), studioWindowStyle, 0, 0)
+	return r
 }
 
 func runWindow() error {
@@ -935,6 +1039,11 @@ func runWindow() error {
 	if dpi > 0 {
 		scale = float64(dpi) / 96
 	}
+	var work rect
+	call("SystemParametersInfoW", 0x30, 0, uintptr(unsafe.Pointer(&work)), 0)
+	frame := studioWindowBounds(0, 0)
+	scale = studioFitScale(scale, int(work.Right-work.Left-frame.Right+frame.Left),
+		int(work.Bottom-work.Top-frame.Bottom+frame.Top))
 	hfont, _, _ := gdi.NewProc("CreateFontW").Call(uintptr(int64(-px(16))), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(utf("Microsoft YaHei UI"))))
 	font = hfont
 	defer gdi.NewProc("DeleteObject").Call(font)
@@ -951,46 +1060,51 @@ func runWindow() error {
 	if call("RegisterClassExW", uintptr(unsafe.Pointer(&class))) == 0 {
 		return fmt.Errorf("Win32 窗口类注册失败")
 	}
-	var work rect
-	call("SystemParametersInfoW", 0x30, 0, uintptr(unsafe.Pointer(&work)), 0)
-	width, height := px(980), px(700)
+	desired, minimum := studioWindowBounds(1040, 680), studioWindowBounds(studioMinW, studioMinH)
+	width, height := int(desired.Right-desired.Left), int(desired.Bottom-desired.Top)
 	x, y := 100, 80
 	if work.Right > work.Left && work.Bottom > work.Top {
-		width = min(width, int(work.Right-work.Left))
-		height = min(height, int(work.Bottom-work.Top))
-		x = int(work.Left) + (int(work.Right-work.Left)-width)/2
-		y = int(work.Top) + (int(work.Bottom-work.Top)-height)/2
+		width = max(int(minimum.Right-minimum.Left), min(width, int(work.Right-work.Left)))
+		height = max(int(minimum.Bottom-minimum.Top), min(height, int(work.Bottom-work.Top)))
+		x = int(work.Left) + max(0, (int(work.Right-work.Left)-width)/2)
+		y = int(work.Top) + max(0, (int(work.Bottom-work.Top)-height)/2)
 	}
-	window, _, _ = user.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(class.Name)), uintptr(unsafe.Pointer(utf(studioWindowTitle(portableReleaseVersion)))), 0x02cf0000, ptrInt(x), ptrInt(y), ptrInt(width), ptrInt(height), 0, 0, instance, 0)
+	window, _, _ = user.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(class.Name)), uintptr(unsafe.Pointer(utf(studioWindowTitle(portableReleaseVersion)))), studioWindowStyle, ptrInt(x), ptrInt(y), ptrInt(width), ptrInt(height), 0, 0, instance, 0)
 	if window == 0 {
 		return fmt.Errorf("Win32 窗口创建失败")
 	}
 	send(window, 0x80, 1, largeIcon)
 	send(window, 0x80, 0, smallIcon)
 	darkTitlebar()
-	labels[0] = widget("STATIC", "SPRAY STUDIO", 0, 0)
-	labels[1] = widget("STATIC", "游戏安装目录", 0, 0)
+	for i, caption := range studioLabels {
+		if i != 6 {
+			labels[i] = widget("STATIC", caption, 0x80, 0) // SS_NOPREFIX
+		}
+	}
 	pathEdit = widget("EDIT", app.Game, 0x00010080, 110)
-	slotList = widget("LISTBOX", "", 0x00210151, 100)
-	send(slotList, 0x1a0, 0, ptrInt(px(40)))
-	labels[2] = widget("STATIC", "", 0, 0)
-	labels[3] = widget("STATIC", "动画最低帧数（2～256）", 0, 0)
 	minimumEdit = widget("EDIT", strconv.Itoa(app.Settings.MinimumAnimationFrames), 0x00012080, 111)
 	send(minimumEdit, 0xc5, 3, 0)
+	slotList = widget("LISTBOX", "", 0x00210151, 100)
+	send(slotList, 0x1a0, 0, ptrInt(px(34)))
+	labels[6] = widget("EDIT", studioLabels[6], studioReadoutStyle, 116)
 	importProgress = widget("msctls_progress32", "", 1, 112)
 	send(importProgress, 0x406, 0, 100)
 	app.Progress = queueImportProgress
-	if minimumEdit == 0 || importProgress == 0 {
-		return fmt.Errorf("导入设置或进度控件创建失败")
+	for i, caption := range studioGroups {
+		groupLabels[i] = widget("STATIC", caption, 0x80, 0)
+		send(groupLabels[i], 0x30, smallFont, 1)
 	}
-	labels[4] = widget("STATIC", "40 SLOTS  /  GIF · APNG · VTF 动画  /  等比例循环预览", 0, 0)
-	labels[5] = widget("STATIC", "素材目录", 0, 0)
-	statusLabel = widget("STATIC", "就绪。未导入的槽位保留内置编号图，C 与 DLL 不变。", 0, 0)
-	for i, item := range []struct {
-		ID    int
-		Title string
-	}{{107, "导入 VPK（最多2个）…"}, {106, "整目录导入并排序…"}, {101, "单张导入到当前槽位…"}, {102, "构建部署包"}, {103, sprayOnlyButtonText}, {104, "回退最近操作"}, {105, "打开数据目录"}, {108, "恢复全部默认槽位…"}, {fullDeployButtonID, fullDeployButtonText}, {113, "清理游戏内本项目产物…"}} {
+	for i, item := range studioActions {
 		buttons[i] = widget("BUTTON", item.Title, 0x0001000b, item.ID)
+	}
+	statusLabel = widget("EDIT", "", studioReadoutStyle, 117)
+	controls := append([]uintptr{pathEdit, minimumEdit, slotList, importProgress, statusLabel}, labels[:]...)
+	controls = append(append(controls, groupLabels[:]...), buttons[:]...)
+	for _, h := range controls {
+		if h == 0 {
+			call("DestroyWindow", window)
+			return fmt.Errorf("喷漆工作台控件创建失败")
+		}
 	}
 	// The normal/pressed colours still work if desktop hover tracking is unavailable.
 	watchFullDeployButton(call("GetDlgItem", window, fullDeployButtonID))
@@ -998,15 +1112,13 @@ func runWindow() error {
 	for _, h := range []uintptr{labels[2], labels[5]} {
 		send(h, 0x30, captionFont, 1)
 	}
-	for _, h := range []uintptr{labels[1], labels[3], labels[4], statusLabel} {
+	for _, h := range []uintptr{labels[1], labels[3], labels[4], labels[6], labels[7], statusLabel} {
 		send(h, 0x30, smallFont, 1)
 	}
 	updateList()
+	setStatus(studioReady)
 	selectionChanged()
 	layout()
-	if !smoke {
-		call("SetTimer", window, 3, 800, 0)
-	}
 	call("ShowWindow", window, 1)
 	call("UpdateWindow", window)
 	if smoke {
