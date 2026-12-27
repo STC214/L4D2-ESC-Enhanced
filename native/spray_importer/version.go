@@ -1,6 +1,6 @@
 package main
 
-const sprayStudioVersion = "1.12.2"
+const sprayStudioVersion = "1.12.3"
 
 // Set by the portable packager from the release tag. Standalone builds leave it empty.
 var portableReleaseVersion string

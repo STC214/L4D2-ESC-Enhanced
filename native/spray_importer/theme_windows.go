@@ -41,6 +41,7 @@ type studioLayout struct {
 	Labels                      [len(studioLabels)]placement
 	Groups                      [len(studioGroups)]placement
 	Buttons                     [len(studioActions)]placement
+	ActionDividers              [len(studioGroups) - 1]placement
 	Cards                       [6]placement
 	List, Path, Status, Preview placement
 	Progress, Minimum           placement
@@ -80,14 +81,26 @@ func studioGeometry(w, h int) studioLayout {
 	p.Progress = placement{30, h - 25, w - 60, 4}
 	x, full := actionX+12, actionWidth-24
 	half := (full - 8) / 2
+	const firstRow, secondRow, buttonH = 25, 56, 28
+	const groupHeight, maxSectionH = secondRow + buttonH, 184
+	// Each group is centered in its third of the action card. On very tall
+	// windows, center the entire band rather than stretching the gaps further.
+	bandH := min(mainH, maxSectionH*len(p.Groups))
+	bandY := top + (mainH-bandH)/2
 	for i := range p.Groups {
-		p.Groups[i] = placement{x, top + 9 + 94*i, full, 22}
+		start := bandY + i*bandH/len(p.Groups)
+		end := bandY + (i+1)*bandH/len(p.Groups)
+		p.Groups[i] = placement{x, start + (end-start-groupHeight)/2, full, 22}
+		if i > 0 {
+			p.ActionDividers[i-1] = placement{x, start, full, 1}
+		}
 	}
+	y1, y2, y3 := p.Groups[0].Y, p.Groups[1].Y, p.Groups[2].Y
 	p.Buttons = [...]placement{
-		{x, top + 34, half, 28}, {x + half + 8, top + 34, half, 28}, {x, top + 65, full, 28},
-		{x, top + 128, half, 28}, {x + half + 8, top + 128, half, 28}, {x, top + 159, full, 28},
-		{x, top + 222, half, 28}, {x + half + 8, top + 222, half, 28},
-		{x, top + 253, half, 28}, {x + half + 8, top + 253, half, 28},
+		{x, y1 + firstRow, half, buttonH}, {x + half + 8, y1 + firstRow, half, buttonH}, {x, y1 + secondRow, full, buttonH},
+		{x, y2 + firstRow, half, buttonH}, {x + half + 8, y2 + firstRow, half, buttonH}, {x, y2 + secondRow, full, buttonH},
+		{x, y3 + firstRow, half, buttonH}, {x + half + 8, y3 + firstRow, half, buttonH},
+		{x, y3 + secondRow, half, buttonH}, {x + half + 8, y3 + secondRow, half, buttonH},
 	}
 	return p
 }
@@ -199,6 +212,12 @@ func logicalRect(p placement) rect {
 	return rect{int32(px(p.X)), int32(px(p.Y)), int32(px(p.X + p.W)), int32(px(p.Y + p.H))}
 }
 
+func studioDividerRect(p placement) rect {
+	r := logicalRect(p)
+	r.Bottom = max(r.Bottom, r.Top+1)
+	return r
+}
+
 func studioPaint(dc uintptr) {
 	var r rect
 	call("GetClientRect", window, uintptr(unsafe.Pointer(&r)))
@@ -217,8 +236,8 @@ func studioScene(dc uintptr, w, h int) {
 	for _, p := range []placement{layout.Path, layout.Minimum, layout.Preview} {
 		roundArea(dc, logicalRect(placement{p.X - 3, p.Y - 3, p.W + 6, p.H + 6}), rgb(24, 39, 61), studioBorder, 8)
 	}
-	for _, p := range layout.Groups[1:] {
-		fillArea(dc, logicalRect(placement{p.X, p.Y - 4, p.W, 1}), studioBorder)
+	for _, p := range layout.ActionDividers {
+		fillArea(dc, studioDividerRect(p), studioBorder)
 	}
 	fillArea(dc, logicalRect(placement{17, 29, 3, 38}), studioAccent)
 }
@@ -342,6 +361,8 @@ func studioActionColors(id, state uint32, hovered bool) (base, ink, border uintp
 
 func studioAction(dc uintptr, area rect, id, state uint32, title string) {
 	base, ink, border := studioActionColors(id, state, fullDeployHovered)
+	// Owner-draw receives a rectangular surface; RoundRect leaves its corners untouched.
+	fillArea(dc, area, studioCard)
 	roundArea(dc, area, base, border, 10)
 	drawText(dc, title, area, ink, font, true)
 }

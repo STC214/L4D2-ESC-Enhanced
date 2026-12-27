@@ -21,6 +21,10 @@ OUT = ROOT / 'dist' / f'release_{TAG}' / f'L4D2_Tools_Portable_{TAG}.zip'
 WORK = ROOT / 'reports' / f'release_{TAG}'
 GO = ROOT / 'native/spray_importer'
 REVIEW = ROOT / 'tools/review_studio_ui.py'
+LAYOUT_REVIEW = None
+EXTRA_INPUTS = ()
+EXTRA_GO_TESTS = frozenset()
+RELEASE_TITLE = '喷漆工作台界面更新'
 PREVIEW = WORK / 'studio-preview.png'
 NOTES = f'docs/releases/{TAG}.md'
 GUIDE = 'docs/喷漆工具使用说明.md'
@@ -40,6 +44,7 @@ def inputs():
         ROOT / 'tools/package_portable_refresh.py', ROOT / 'tools/c_session_release.py',
         ROOT / 'tools/release_all_v140.py', ROOT / 'tools/publish_github_release.py',
     })
+    sources.update(EXTRA_INPUTS)
     hashes = {p.relative_to(ROOT).as_posix(): sha(p.read_bytes()) for p in sorted(sources)}
     assert sha(BASE.read_bytes()) == BASE_SHA
     hashes[BASE.relative_to(ROOT).as_posix()] = BASE_SHA
@@ -85,8 +90,8 @@ def package():
         suite = run(['go', 'test', '-count=1', '-v', './...'], GO, env)
         cases = set(re.findall(r'^--- PASS: (Test[^ /\s]+) \(', suite['stdout'], re.MULTILINE))
         assert len(cases) >= 120 and '--- SKIP:' not in suite['stdout']
-        assert {'TestStudioGeometryBounds', 'TestStudioTextContrast', 'TestFullDeployButtonAmberStates',
-                'TestOneClickUsesCurrentSpraysAndRollsBackCPair'} <= cases
+        assert ({'TestStudioGeometryBounds', 'TestStudioTextContrast', 'TestFullDeployButtonAmberStates',
+                 'TestOneClickUsesCurrentSpraysAndRollsBackCPair'} | EXTRA_GO_TESTS) <= cases
         round1 = [suite, run(['go', 'vet', '-unsafeptr=false', './...'], GO, env)]
         icon_report = WORK / 'icon.json'
         round1.append(run([str(exe), '--verify-icon', str(GO / 'assets/app.ico'), str(icon_report)], temp))
@@ -99,15 +104,27 @@ def package():
         round2 = []
         for label, content in (('baseline', old[EXE]), ('candidate', exe.read_bytes())):
             ui = temp / label / EXE
-            proof = WORK / f'{label}-native.json'
+            published_proof = WORK / f'{label}-native.json'
+            proof = ui.parent / 'native.json' if LAYOUT_REVIEW is not None else published_proof
             binary(ui, content)
             row = run([str(ui), '--smoke', str(proof)], ui.parent)
             row['report'] = load(proof)
+            if proof != published_proof:
+                binary(published_proof, proof.read_bytes())
             assert row['report']['status'] == 'PASS'
             assert row['report']['portable_release_version'] == (PREVIOUS if label == 'baseline' else TAG)
             if label == 'candidate':
                 assert sha(ui.read_bytes()) == digest and all(row['report'][key] for key in UI_CHECKS)
             round2.append(row)
+        layout_evidence = {}
+        if LAYOUT_REVIEW is not None:
+            layout = WORK / 'layout-review.json'
+            round2.append(run(['python', str(LAYOUT_REVIEW), str(temp / 'baseline'),
+                               str(temp / 'candidate'), str(layout)], temp, env))
+            layout_evidence = load(layout)
+            assert layout_evidence['status'] == 'PASS'
+            assert layout_evidence['baseline']['exe_sha256'] == sha(old[EXE])
+            assert layout_evidence['candidate']['exe_sha256'] == digest
         ui = temp / 'user-flow' / EXE
         binary(ui, exe.read_bytes())
         flow = WORK / 'user-workflows.json'
@@ -127,12 +144,13 @@ def package():
     for doc in ('INSTALL.md', 'README.md'):
         files[doc] = files[NOTES] + '\n[便携使用说明](PORTABLE_README.md)\n'.encode()
     files[EXE] = exe.read_bytes()
-    files['images/studio-v1.15.8.png'] = PREVIEW.read_bytes()
-    files['evidence/studio-v1.15.8.json'] = (json.dumps({
+    files[f'images/studio-{TAG}.png'] = PREVIEW.read_bytes()
+    files[f'evidence/studio-{TAG}.json'] = (json.dumps({
         'version': TAG, 'exe_sha256': digest, 'source_sha256': source['sha256'],
         'go_tests': len(cases), 'native': load(WORK / 'candidate-native.json'),
         'user_workflows': [row['scenario'] for row in load(flow)['scenarios']],
         'unchanged_game_payload_files': len(payload), 'actual_game_launched': False,
+        **({'layout_review': layout_evidence} if layout_evidence else {}),
     }, ensure_ascii=False, indent=2) + '\n').encode()
     assert {k: v for k, v in files.items() if k.startswith('game/')} == payload
     OUT.parent.mkdir(parents=True, exist_ok=True)
@@ -276,7 +294,7 @@ def preflight():
     stopped()
     assert {k: snapshot(target(PROD, k)) for k in old.keys() | new.keys()} == {
         k: sha(old[k]) if k in old else None for k in old.keys() | new.keys()}
-    print('PASS production matches the immutable v1.15.7 baseline; no production writes', flush=True)
+    print(f'PASS production matches the immutable {PREVIOUS} baseline; no production writes', flush=True)
 
 
 def publish():
@@ -298,7 +316,7 @@ def publish():
     if release is None:
         release = api.request(API + '/releases', 'POST', {
             'tag_name': TAG, 'target_commitish': commit, 'draft': True, 'prerelease': False,
-            'name': f'{TAG} — 喷漆工作台界面更新', 'body': (ROOT / NOTES).read_text(encoding='utf-8')})
+            'name': f'{TAG} — {RELEASE_TITLE}', 'body': (ROOT / NOTES).read_text(encoding='utf-8')})
     endpoint = API + '/releases/' + str(release['id'])
     if release['draft'] and not release['assets']:
         upload = release['upload_url'].split('{', 1)[0]

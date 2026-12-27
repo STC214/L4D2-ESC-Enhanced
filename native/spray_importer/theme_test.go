@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"runtime"
 	"testing"
 	"unsafe"
 )
@@ -21,7 +22,7 @@ func TestStudioGeometryBounds(t *testing.T) {
 			{p.Labels[1], p.Path, p.Labels[3], p.Minimum},
 			{p.Labels[5], p.List},
 			{p.Labels[2], p.Preview, p.Labels[6]},
-			append(append([]placement{}, p.Groups[:]...), p.Buttons[:]...),
+			append(append(append([]placement{}, p.Groups[:]...), p.Buttons[:]...), p.ActionDividers[:]...),
 			{p.Labels[7], p.Status, p.Progress},
 		}
 		for i, card := range p.Cards {
@@ -46,6 +47,90 @@ func TestStudioGeometryBounds(t *testing.T) {
 		}
 		if p.Preview.W != p.Preview.H {
 			t.Fatal("preview must stay square", size)
+		}
+	}
+}
+
+func TestStudioActionGroupsBalanced(t *testing.T) {
+	for _, size := range []struct {
+		w, h    int
+		offsets [3]int
+	}{
+		{studioMinW, studioMinH, [3]int{7, 105, 203}},
+		{904, 611, [3]int{15, 130, 245}},
+		{1040, 680, [3]int{27, 165, 303}},
+		{1040, 681, [3]int{27, 165, 303}},
+		{1264, 741, [3]int{37, 195, 353}},
+		{1904, 1001, [3]int{141, 325, 509}},
+	} {
+		p := studioGeometry(size.w, size.h)
+		card := p.Cards[4]
+		for i, want := range size.offsets {
+			if got := p.Groups[i].Y - card.Y; got != want {
+				t.Fatalf("%dx%d group %d starts at %d, want %d", size.w, size.h, i+1, got, want)
+			}
+		}
+		for i, row := range []int{2, 5} {
+			line := p.ActionDividers[i]
+			before := line.Y - p.Buttons[row].Y - p.Buttons[row].H
+			after := p.Groups[i+1].Y - line.Y
+			if min(before, after) <= 0 || max(before, after)-min(before, after) > 1 {
+				t.Fatalf("%dx%d divider %d is not centered: %d / %d", size.w, size.h, i+1, before, after)
+			}
+		}
+		top := p.Groups[0].Y - card.Y
+		bottom := card.Y + card.H - p.Buttons[9].Y - p.Buttons[9].H
+		if min(top, bottom) < 7 || max(top, bottom)-min(top, bottom) > 1 {
+			t.Fatalf("%dx%d unbalanced outer insets: top=%d bottom=%d", size.w, size.h, top, bottom)
+		}
+	}
+}
+
+func TestStudioButtonPaintCoversCorners(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	const width, height = 170, 28
+	dc, _, _ := gdi.NewProc("CreateCompatibleDC").Call(0)
+	if dc == 0 {
+		t.Fatal("CreateCompatibleDC failed")
+	}
+	defer gdi.NewProc("DeleteDC").Call(dc)
+	info := bitmapInfo{Size: 40, Width: width, Height: -height, Planes: 1, Bits: 32}
+	var pixels uintptr
+	bitmap, _, _ := gdi.NewProc("CreateDIBSection").Call(dc, uintptr(unsafe.Pointer(&info)), 0, uintptr(unsafe.Pointer(&pixels)), 0, 0)
+	if bitmap == 0 {
+		t.Fatal("CreateDIBSection failed")
+	}
+	defer gdi.NewProc("DeleteObject").Call(bitmap)
+	old, _, _ := gdi.NewProc("SelectObject").Call(dc, bitmap)
+	defer gdi.NewProc("SelectObject").Call(dc, old)
+	area := rect{Right: width, Bottom: height}
+	fillArea(dc, area, rgb(255, 255, 255))
+	studioAction(dc, area, 102, 0, "")
+	getPixel := gdi.NewProc("GetPixel")
+	for _, xy := range [][2]uintptr{{0, 0}, {width - 1, 0}, {0, height - 1}, {width - 1, height - 1}} {
+		if color, _, _ := getPixel.Call(dc, xy[0], xy[1]); color != studioCard {
+			t.Fatalf("button corner %v left stale background %06x", xy, color)
+		}
+	}
+	if color, _, _ := getPixel.Call(dc, width/2, height/2); color != studioAccent {
+		t.Fatalf("primary button face unexpectedly changed: %06x", color)
+	}
+}
+
+func TestStudioDividersFitAtReducedScale(t *testing.T) {
+	prior := scale
+	t.Cleanup(func() { scale = prior })
+	p := studioGeometry(studioMinW, studioMinH)
+	for _, ratio := range []float64{.75, .8, .875, 1, 1.25, 1.5} {
+		scale = ratio
+		for i, divider := range p.ActionDividers {
+			r := studioDividerRect(divider)
+			last := logicalRect(p.Buttons[2+3*i])
+			next := logicalRect(p.Groups[i+1])
+			if r.Bottom <= r.Top || r.Top <= last.Bottom || r.Bottom >= next.Top {
+				t.Fatalf("scale %.3f: divider %d not visible between groups: %+v", ratio, i+1, r)
+			}
 		}
 	}
 }
